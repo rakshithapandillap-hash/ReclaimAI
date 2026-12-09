@@ -20,6 +20,9 @@ test('demo claimant and finder complete a private recovery',async({page})=>{
   page.on('dialog',dialog=>dialog.accept())
   await page.goto(url)
   await page.getByRole('button',{name:'Try the guided demo'}).click()
+  await page.getByRole('button',{name:'Browse sample reports'}).click()
+  await expect(page.getByRole('heading',{name:'Navy wireless headphones',exact:true})).toHaveCount(2)
+  await expect(page.getByRole('img',{name:'Brass keys with a burgundy tag',exact:true})).toBeVisible()
   async function open(){
     await page.getByRole('button',{name:'Match radar',exact:true}).click()
     await page.getByRole('button',{name:/Black water bottle/}).click()
@@ -103,6 +106,7 @@ test('mobile lost and found reports support search, image upload and matching',a
   await page.getByLabel('Category').selectOption('Books')
   await page.getByLabel('Color').fill('Blue')
   await page.getByLabel('Description').fill('A hardcover blue notebook with grid pages.')
+  await page.getByLabel('Your private reference (optional)',{exact:true}).fill('Fictional owner note inside the cover')
   await page.getByRole('combobox',{name:'Location',exact:true}).selectOption('Central Library')
   await page.getByLabel('Approximate date and time').fill('2024-10-01T12:30')
   await page.getByRole('button',{name:'Submit lost report'}).click()

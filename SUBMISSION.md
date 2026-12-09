@@ -29,7 +29,9 @@ ReclaimAI turns reports into explainable leads and guides a claimant and finder 
 
 ## Deployment and submission
 
-The live Gemini IDs are `models/gemini-3.5-flash-lite` and `models/gemini-3.1-flash-lite`. The Vercel configuration serves the existing Vite build and routes same-origin API requests to Express. The Vercel adapter tests passed against local simulated requests with secure cookies. Vercel requires Firestore for durable data. See the [Vercel and GitHub guide](VERCEL.md) for a privacy-reviewed publication snapshot, the environment settings, and production URL checks. Live Firestore on Vercel, public publication, and deployment remain pending.
+The [published Vercel application](https://reclaim-ai-seven.vercel.app/) returned HTTP 200 for configuration and health. A production Chrome run registered two fictional accounts, signed in, uploaded both bottle photos, and completed ownership verification, finder approval, and handover. The notification was present and replay of the recovery code returned HTTP 409. Firestore reads and writes passed in that run. Production used deterministic matching and template questions. The local live Gemini smoke test passed on `models/gemini-3.5-flash-lite` with both configured model IDs present in the authenticated listing.
+
+The prepared release adds a twelve-record, browser-isolated demo catalogue. Its extra items use locally generated fictional images and make no AI calls during catalogue seeding. See [the judge walkthrough](DEMO.md) and the [approved release steps](VERCEL.md). The published site had demo mode disabled when checked. Verify the updated public deployment after account authentication and redeployment.
 
 ## LinkedIn draft for approval
 

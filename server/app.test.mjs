@@ -27,6 +27,31 @@ const signin = async (agent,demoId,space) => {
 }
 const data = async agent => (await agent.get('/api/data').expect(200)).body
 
+it('loads six reports of each kind once per demo, with one analyzed pair and isolated images',async()=>{
+  const ai={status:()=>({configured:true,state:'Active'}),vision:vi.fn().mockResolvedValue(null),
+    compare:vi.fn().mockResolvedValue({visual:95,description:94})}
+  const app=createApp({ai,env:{DEMO_MODE:'true',SESSION_SECRET:secret,SERVE_FRONTEND:'false'}})
+  const maya=request.agent(app),outsider=request.agent(app)
+  await signin(maya,'demo:maya')
+  const first=await maya.post('/api/demo/seed').send({}).expect(200)
+  expect(first.body).toMatchObject({lost:6,found:6})
+  await maya.post('/api/demo/seed').send({}).expect(200)
+  const {items,matches,notifications}=await data(maya)
+  expect(items.filter(item=>item.kind==='lost')).toHaveLength(6)
+  expect(items.filter(item=>item.kind==='found')).toHaveLength(6)
+  expect(items.every(item=>item.image&&item.description&&item.occurred&&item.location)).toBe(true)
+  expect(matches).toHaveLength(1)
+  expect(matches[0].intelligence.method).toBe('Gemini-assisted')
+  expect(notifications).toHaveLength(1)
+  expect(ai.vision).toHaveBeenCalledTimes(2)
+  expect(ai.compare).toHaveBeenCalledTimes(1)
+  const sample=items.find(item=>item.name==='Navy wireless headphones')
+  await maya.get(sample.image).expect(200).expect('Content-Type',/image\/webp/)
+  await signin(outsider,'demo:maya')
+  expect((await data(outsider)).items).toEqual([])
+  await outsider.get(sample.image).expect(404)
+})
+
 describe('ReclaimAI API',()=>{
   let app, maya, jordan, outsider, time
   beforeEach(async()=>{

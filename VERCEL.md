@@ -61,6 +61,20 @@ npx --yes vercel@latest --prod
 
 For a Git-triggered deployment, use **Vercel → Add New → Project → Import** on the GitHub repository. Select **Vite** and add the same Production variables before choosing **Deploy**. The checked-in `vercel.json` specifies the build, static output, and API routing. Choose one deployment method for the initial submission.
 
+### Update the existing published submission
+
+For the existing ReclaimAI repository, use a fast-forward release snapshot. This keeps the public branch history and excludes private local history. Run after reviewing the working tree and committing the release changes locally:
+
+```powershell
+$remote = 'https://github.com/rakshithapandillap-hash/ReclaimAI.git'
+git fetch --no-tags $remote main
+$release = git -c user.name=ReclaimAI -c user.email=reclaimai@local.invalid commit-tree 'HEAD^{tree}' -p FETCH_HEAD -m 'ReclaimAI judge demo and verification'
+git push $remote "${release}:refs/heads/main"
+git ls-remote --heads $remote
+```
+
+In the existing Vercel project, set `DEMO_MODE=true` for **Production** and confirm `GEMINI_API_KEY` uses the working key. Environment changes take effect on a new deployment. A Git-connected project can deploy the new `main` commit. Otherwise redeploy it from the Vercel dashboard or run the linked `vercel --prod` command.
+
 ## 4. Verify the public production URL
 
 ```powershell

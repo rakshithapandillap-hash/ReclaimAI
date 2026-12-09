@@ -44,6 +44,8 @@ For live editing, run `npm run dev` and open [http://localhost:3000](http://loca
 
 ## Guided demo
 
+See the [three-minute judge walkthrough](DEMO.md) for the two sample identities, fictional answers, and handover steps.
+
 1. Choose **Try the guided demo**. Two fictional reports describe a black bottle with a silver lid. The reports use distinct images and wording, and the finder recorded it at the library entrance 20 minutes after the loss.
 2. As Maya Chen, open **Match radar**. Inspect the side-by-side images, contributing factors and score. Start verification. The fictional demo answers are available under the questions.
 3. Use **Demo identity** to switch to Jordan Reed. Check **Notifications** and open the claim. Review Maya’s submitted responses and approve the claim. Choose a public location and a future time.

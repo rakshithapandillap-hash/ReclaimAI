@@ -46,7 +46,7 @@ export function matchView(state,match,user,now) {
   const [lost,found] = reportsFor(state,match)
   const {id,status,intelligence,questions,attempts,flagged,meeting,messages} = match
   return {id,status,intelligence,questions,questionMethod:match.questionMethod||'Template',attempts,flagged,meeting,messages,
-    suggestedHandover:found.meetingPreference||null,
+    suggestedHandover:found.meetingPreference||null,demoFixture:found.demoFixture===true,
     remainingAttempts:remainingAttempts(state,match),
     review:found.owner===user ? match.review ?? null : null,
     expired:Boolean(match.code && match.code.expires <= now),

@@ -50,7 +50,7 @@ export function createApp({env=process.env,ai=createGemini(env),store=createStor
   const app = express()
   const vercel = env.VERCEL === '1'
   const cloud = Boolean(env.K_SERVICE) || vercel
-  const demo = env.DEMO_MODE === 'true' || (!cloud && env.DEMO_MODE !== 'false')
+  const demo = env.DEMO_MODE === 'true' || ((!cloud || vercel) && env.DEMO_MODE !== 'false')
   const secret = env.SESSION_SECRET || randomBytes(32).toString('hex')
   const accounts=createAccounts({env,store,now})
   if ((vercel || (cloud && (!demo || accounts.enabled))) && (!env.SESSION_SECRET || env.SESSION_SECRET.length<32)) {
@@ -110,7 +110,8 @@ export function createApp({env=process.env,ai=createGemini(env),store=createStor
   }
   app.post('/api/register',limiter(6),async(req,res)=>signIn(req,res,await accounts.register(req.body)))
   app.post('/api/session',limiter(12),async (req,res)=>{
-    if (req.body?.demoId && demo) {
+    if (req.body?.demoId !== undefined) {
+      if(!demo) throw new HttpError(403,'The guided demo is disabled on this deployment. Sign in with a registered account.')
       const profile=demoUsers.find(user=>user.id===req.body.demoId)
       if (!profile) throw new HttpError(400,'Select a demo identity.')
       await retireAccount(req,res)

@@ -49,8 +49,8 @@ const accessories = [
   {
     id:'notebook',name:'Ochre spiral notebook',category:'Books',color:'Ochre',features:'A5 size, rounded corners and metal coil',
     lost:'Small ochre notebook with a black spiral binding and rounded corners. I left it near the library reading desks.',
-    found:'A mustard-yellow A5 spiral notebook on a reading table. The cover is plain and there is a pale mark along one edge.',
-    locations:['Central Library','Library Entrance'],hours:31,clues:['A pencil sketch of Saturn on the inside cover','A folded blue note on page twelve'],
+    found:'A light ochre A5 spiral notebook on a reading table. The cover has a pale edge mark and a cream binding.',
+    locations:['Central Library','Library Entrance'],hours:31,foundHours:12,clues:['A pencil sketch of Saturn on the inside cover','A folded blue note on page twelve'],
     art:`<rect x="101" y="56" width="128" height="132" rx="9" fill="#e8ddc2"/><rect x="90" y="43" width="132" height="134" rx="8" fill="url(#body)" stroke="#906421" stroke-width="3"/><path d="M117 140h75m-75 13h65" stroke="#f2c77a" stroke-width="2" opacity=".65"/><path d="M88 56h16m-16 13h16m-16 13h16m-16 13h16m-16 13h16m-16 13h16m-16 13h16m-16 13h16m-16 13h16" stroke="#37342b" stroke-linecap="round" stroke-width="4"/>`,
     palette:['#d8a544','#aa7528']
   },
@@ -65,10 +65,11 @@ const accessories = [
   {
     id:'keys',name:'Keys with a teal fob',category:'Keys',color:'Silver and teal',features:'Two metal keys on a circular ring',
     lost:'Two silver keys on a plain metal ring with a scratched teal oval fob. I may have dropped them by the sports entrance.',
-    found:'A set of two silver keys and a teal oval tag found beside the sports reception counter.',
-    locations:['Sports Center','Sports Center'],hours:42,clues:['Letter R scratched into the back of the fob','A little amber bead on the split ring'],
+    found:'Two brass keys on a ring with a burgundy tag, found by the north gate security desk.',
+    foundName:'Brass keys with a burgundy tag',foundColor:'Brass and burgundy',
+    locations:['Sports Center','North Gate'],hours:42,foundHours:2,clues:['Letter R scratched into the back of the fob','A little amber bead on the split ring'],
     art:`<circle cx="147" cy="92" r="28" fill="none" stroke="#879397" stroke-width="8"/><circle cx="147" cy="91" r="26" fill="none" stroke="#d4dadc" stroke-width="3"/><path d="M110 98q-22 3-19 25l-11 49 12 7 7-10 7 3 10-29q19-10 11-28t-17-17z" fill="#c1c9ca" stroke="#6b777c" stroke-width="3"/><circle cx="111" cy="119" r="6" fill="#7a8180"/><path d="M161 101q-15 16 1 29l17 46 13-4-2-8 8-1-11-38q11-14-1-27t-25 3z" fill="#dee1dd" stroke="#85908e" stroke-width="3"/><circle cx="172" cy="111" r="6" fill="#8c918d"/><ellipse cx="201" cy="78" rx="26" ry="17" transform="rotate(-25 201 78)" fill="url(#body)" stroke="#1c5755" stroke-width="3"/><circle cx="181" cy="85" r="4" fill="#baccbf"/>`,
-    palette:['#5fa49b','#276761']
+    palette:['#5fa49b','#276761'],foundPalette:['#a84d61','#682b3d']
   }
 ]
 
@@ -76,8 +77,8 @@ export function demoCatalogue() {
   return accessories.flatMap(item=>[false,true].map(found=>({
     key:item.id+':'+(found?'found':'lost'),
     kind:found?'found':'lost',
-    hours:item.hours-(found?0.75:0),
-    name:item.name,category:item.category,color:item.color,features:item.features,
+    hours:found?(item.foundHours??item.hours-0.75):item.hours,
+    name:found?(item.foundName||item.name):item.name,category:item.category,color:found?(item.foundColor||item.color):item.color,features:item.features,
     description:found?item.found:item.lost,location:item.locations[Number(found)],
     clues:found?item.clues.map((answer,index)=>({question:index?'Mark or pattern':'Other private detail',answer})):[],
     photo:()=>cataloguePhoto(item,found)
@@ -86,7 +87,9 @@ export function demoCatalogue() {
 
 async function cataloguePhoto(item,found) {
   // Two synthetic viewpoints share the item artwork but use different light and framing.
-  const [highlight,shade]=item.palette
+  const [highlight,shade]=found?(item.foundPalette||item.palette):item.palette
+  const art=found&&item.id==='keys'?item.art.replace('#c1c9ca','#c9a260').replace('#dee1dd','#e4bd76')
+    :found&&item.id==='notebook'?item.art.replace('#37342b','#f0dfbc'):item.art
   const frame=found?'translate(-4 9) rotate(8 160 110) scale(.96)':'translate(4 0) rotate(-6 160 110)'
   const background=found?'#bbc9c8':'#cbbda9'
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220" viewBox="0 0 320 220"><defs>
@@ -94,7 +97,7 @@ async function cataloguePhoto(item,found) {
     <radialGradient id="backdrop" cy=".38" r=".72"><stop stop-color="#f7f3e9"/><stop offset="1" stop-color="${background}"/></radialGradient>
     <filter id="blur"><feGaussianBlur stdDeviation="7"/></filter>
     </defs><rect width="320" height="220" fill="url(#backdrop)"/><ellipse cx="162" cy="185" rx="76" ry="12" fill="#423d36" opacity=".25" filter="url(#blur)"/>
-    <g transform="${frame}">${item.art}</g></svg>`
+    <g transform="${frame}">${art}</g></svg>`
   const png=await sharp(Buffer.from(svg)).png().toBuffer()
   return 'data:image/png;base64,'+png.toString('base64')
 }

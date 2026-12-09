@@ -56,6 +56,7 @@ export function createGemini(env = process.env, client) {
   const timeoutMs=Number.isSafeInteger(timeout)&&timeout>=1000&&timeout<=20000 ? timeout : 12000
   const ai = client || (env.GEMINI_API_KEY && new GoogleGenAI({apiKey:env.GEMINI_API_KEY, httpOptions:{timeout:timeoutMs}}))
   let state = ai ? 'Ready' : 'Fallback'
+  let lastIssue=null
   const cache = new Map()
   const questionCache=new Map()
   const usage=new Map()
@@ -93,11 +94,18 @@ export function createGemini(env = process.env, client) {
         activeModel=model
         return result
       } catch (error) {
-        if ([404,429,503].includes(Number(error.status))) {
-          allowance.cooldown = Date.now()+(Number(error.status)===404 ? 300_000 : 60_000)
+        const status=Number(error.status)
+        const detail=String(error.message||'').toLowerCase()
+        lastIssue=[401,403].includes(status)||/api.key.{0,20}(invalid|not valid)/.test(detail) ? 'credentials' :
+          status===429 ? 'rate-limit' : status===404 ? 'model-unavailable' :
+          status===504||/timeout|deadline|aborted/.test(detail) ? 'timeout' :
+          status>=500 ? 'provider-unavailable' :
+          error instanceof SyntaxError||error instanceof z.ZodError ? 'invalid-response' : 'provider-rejected'
+        if ([404,429,503].includes(status)) {
+          allowance.cooldown = Date.now()+(status===404 ? 300_000 : 60_000)
           return null
         }
-        if (!([500,502,504].includes(Number(error.status))) || attempt) return null
+        if (!([500,502,504].includes(status)) || attempt) return null
         await pause(200)
       }
     }
@@ -113,7 +121,8 @@ export function createGemini(env = process.env, client) {
     return null
   }
   return {
-    status:() => ({configured:Boolean(ai),state,model:ai ? activeModel : null,limits:{rpm,rpd}}),
+    status:() => ({configured:Boolean(ai),state,model:ai ? activeModel : null,limits:{rpm,rpd},
+      issue:ai&&state==='Fallback' ? lastIssue||'local-quota' : null}),
     async listModels() {
       if(!ai)return []
       const listing=await ai.models.list()
