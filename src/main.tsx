@@ -5,16 +5,16 @@ import {Activity,ArrowDownLeft,ArrowLeft,ArrowRight,ArrowUpRight,Bell,Box,Check,
 import './style.css'
 
 type DemoUser = {id:string;name:string;role:string}
-type Config = {user:{name:string;demoRole?:string}|null;gemini:{configured:boolean;state:string;model:string|null};locations:string[];handoverLocations:string[];categories:string[];demo:boolean;demoUsers:DemoUser[];firebase:boolean;storage:string}
-type Item = {id:string;kind:'lost'|'found';name:string;category:string;description:string;color:string;features:string;location:string;occurred:string;state:string;mine:boolean;image:string|null}
+type Config = {user:{name:string;demoRole?:string;email?:string}|null;gemini:{configured:boolean;state:string;model:string|null};locations:string[];handoverLocations:string[];categories:string[];demo:boolean;demoUsers:DemoUser[];firebase:boolean;auth:boolean;registration:boolean;storage:string}
+type Item = {id:string;kind:'lost'|'found';name:string;category:string;description:string;color:string;brand:string;features:string;location:string;occurred:string;revision:number;state:string;mine:boolean;image:string|null}
 type Event = {id:string;at:string;agent:string;action:string}
-type Match = {id:string;status:string;intelligence:{score:number;factors:Record<string,number|null>;weights:Record<string,number>;method:string;reasons:string[]};questions:string[];remainingAttempts:number;flagged:boolean;meeting:{location:string;when:string}|null;messages:{id:string;at:string;role:string;text:string}[];review:{answers:string[];checks:string[]}|null;expired:boolean;role:'finder'|'claimant';lost:Item;found:Item;events:Event[]}
+type Match = {id:string;status:string;intelligence:{score:number;factors:Record<string,number|null>;weights:Record<string,number>;method:string;reasons:string[]};questions:string[];questionMethod:string;remainingAttempts:number;flagged:boolean;meeting:{location:string;when:string}|null;suggestedHandover:string|null;messages:{id:string;at:string;role:string;text:string}[];review:{answers:string[];checks:string[]}|null;expired:boolean;role:'finder'|'claimant';lost:Item;found:Item;events:Event[]}
 type Note = {id:string;at:string;message:string;read:boolean;matchId:string}
 type Data = {items:Item[];matches:Match[];notifications:Note[];activity:Event[]}
-type Page = 'dashboard'|'lost'|'found'|'browse'|'matches'|'notifications'|'reports'|'activity'
+type Page = 'dashboard'|'lost'|'found'|'browse'|'matches'|'notifications'|'reports'|'activity'|'profile'
 type Run = <T,>(action:()=>Promise<T>,message?:string)=>Promise<T|undefined>
 const empty:Data={items:[],matches:[],notifications:[],activity:[]}
-const initialPage=():Page=>['dashboard','lost','found','browse','matches','notifications','reports','activity'].includes(location.hash.slice(1)) ? location.hash.slice(1) as Page : 'dashboard'
+const initialPage=():Page=>['dashboard','lost','found','browse','matches','notifications','reports','activity','profile'].includes(location.hash.slice(1)) ? location.hash.slice(1) as Page : 'dashboard'
 const when=(value:string)=>new Date(value).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})
 const post=<T,>(path:string,body:object={})=>api<T>(path,{method:'POST',body:JSON.stringify(body)})
 async function api<T>(path:string,options?:RequestInit):Promise<T>{
@@ -31,40 +31,73 @@ const nav=[
   {key:'notifications',label:'Notifications',Icon:Bell},
   {key:'activity',label:'Agent activity',Icon:Activity}
 ] as const
-const names:Record<Page,string>={dashboard:'Overview',lost:'Report lost item',found:'Report found item',browse:'Browse items',matches:'Match radar',notifications:'Notifications',reports:'My reports',activity:'Agent activity'}
+const names:Record<Page,string>={dashboard:'Overview',lost:'Report lost item',found:'Report found item',browse:'Browse items',matches:'Match radar',notifications:'Notifications',reports:'My reports',activity:'Agent activity',profile:'Profile'}
 const activeClaim=['Verification Pending','Verified','Manual Review','Approved','Handover Scheduled']
 const clueTypes=['Engraving or label','Mark or pattern','Sticker or decoration','Hidden accessory','Other private detail']
 
-function Brand(){return <div className="brand"><span className="brand-icon"><ScanLine size={22}/></span><span>Reclaim<span className="brand-ai">AI</span></span></div>}
+function Brand(){return <div className="brand"><span className="brand-icon"><svg width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4m7 0h4a2 2 0 0 1 2 2v4m0 7v4a2 2 0 0 1-2 2h-4m-7 0H5a2 2 0 0 1-2-2v-4"/><path d="m8 13 3 3 6-7"/></svg></span><span>Reclaim<span className="brand-ai">AI</span></span></div>}
 function Badge({children}: {children:ReactNode}) {return <span className="badge">{children}</span>}
 function Empty({children}: {children:ReactNode}) {return <div className="empty"><Box size={26}/><p>{children}</p></div>}
 function Photo({item}:{item:Item}) {return item.image ? <img className="item-photo" src={item.image} alt={item.name} loading="lazy"/> : <div className="no-photo"><Box size={23}/><span>No photo</span></div>}
 function ActivityList({events}:{events:Event[]}) {
   return events.length ? <ol className="timeline">{events.map(event=><li key={event.id}><span className="timeline-icon"><Activity size={15}/></span><div><strong>{event.agent}</strong><p>{event.action}</p></div><time dateTime={event.at}>{when(event.at)}</time></li>)}</ol> : <Empty>Agent activity will appear here as your reports are processed.</Empty>
 }
-function Landing({config,login,busy,run}: {config:Config;login:(id:string,seed?:boolean)=>void;busy:boolean;run:Run}) {
-  return <div className="landing"><header className="landing-header"><Brand/><a href="#get-started">Get started <ArrowUpRight size={16}/></a></header>
+function AccountForm({registration,register,busy,run}: {registration:boolean;register:boolean;busy:boolean;run:Run}) {
+  const [visible,setVisible]=useState(false)
+  return <form className="fields" onSubmit={event=>{
+    event.preventDefault()
+    const values=Object.fromEntries(new FormData(event.currentTarget))
+    void run(()=>post(register?'/register':'/session',values),register?'Account created.':'Signed in.')
+  }}>
+    {register&&<label className="wide">Full name<input name="name" required minLength={2} maxLength={80} autoComplete="name"/></label>}
+    <label className="wide">Email<input name="email" type="email" maxLength={220} required autoComplete="username"/></label>
+    <label>Password<input name="password" type={visible?'text':'password'} required autoComplete={register?'new-password':'current-password'} minLength={register?12:1} maxLength={128} aria-describedby={register?'password-help':undefined}/></label>
+    {register&&<label>Confirm password<input name="confirmation" type={visible?'text':'password'} required autoComplete="new-password" minLength={12} maxLength={128}/></label>}
+    {register&&<p className="muted wide" id="password-help">Use at least 12 characters with a letter and a number.</p>}
+    <button type="button" className="button light wide" aria-pressed={visible} onClick={()=>setVisible(!visible)}>{visible?'Hide passwords':'Show passwords'}</button>
+    <button className="button primary wide" disabled={busy||register&&!registration}>{busy?'Please wait…':register?'Create account':'Sign in'}</button>
+  </form>
+}
+
+function Landing({config,login,busy,run}: {config:Config;login:(id:string,seed?:boolean,destination?:Page)=>void;busy:boolean;run:Run}) {
+  const [register,setRegister]=useState(false)
+  const [destination,setDestination]=useState<Page>('dashboard')
+  const reporting=(page:Page)=>{
+    setDestination(page)
+    if(config.auth)setRegister(false)
+    else if(config.demo) void login(page==='found'?'demo:jordan':'demo:maya',false,page)
+  }
+  return <div className="landing"><header className="landing-header"><Brand/><nav aria-label="Account" className="actions">
+    {config.auth&&<a href="#get-started" onClick={()=>{setRegister(false);setDestination('dashboard')}}>Log in</a>}
+    {config.registration&&<a href="#get-started" onClick={()=>{setRegister(true);setDestination('dashboard')}}>Sign up</a>}
+    {!config.auth&&<a href="#get-started">Get started <ArrowUpRight size={16}/></a>}</nav></header>
     <main id="main"><section className="landing-hero"><div>
       <p className="kicker"><ScanLine size={16}/> INTELLIGENT LOST & FOUND</p>
       <h1>Find what you’ve lost.<br/><em>Prove what’s yours.</em></h1>
       <p className="lead">Match missing belongings with found reports, verify ownership privately, and arrange a safe return.</p>
-      <div className="actions">{config.demo && <button className="button primary" disabled={busy} onClick={()=>login('demo:maya',true)}>Try the guided demo <ArrowRight size={18}/></button>}<a className="button light" href="#get-started">Open workspace <ArrowDownLeft size={18}/></a></div>
+      <div className="actions">{config.demo && <button className="button primary" disabled={busy} onClick={()=>login('demo:maya',true)}>Try the guided demo <ArrowRight size={18}/></button>}
+      {(config.auth||config.demo)&&<><a className="button light" href="#get-started" onClick={()=>reporting('lost')}>Report lost item</a><a className="button light" href="#get-started" onClick={()=>reporting('found')}>Report found item</a></>}</div>
     </div><div className="hero-art" aria-hidden="true"><span className="orbit orbit-a"/><span className="orbit orbit-b"/><span className="orbit orbit-c"/><span className="orbit-line"/><span className="art-center"><ScanLine size={63}/></span><span className="art-node first"><MapPin/></span><span className="art-node second"><Fingerprint/></span><span className="art-node third"><PackageCheck/></span></div></section>
     <section className="landing-features" aria-label="How it works">
       {[{Icon:ScanLine,title:'See why reports match',body:'Compare photos, descriptions, locations and times.'},{Icon:Fingerprint,title:'Verify ownership privately',body:'Answer finder-specific questions without exposing the private clues.'},{Icon:ShieldCheck,title:'Return items safely',body:'Agree on a public meeting spot and confirm with a single-use code.'}].map(({Icon,title,body})=><article key={title}><Icon size={23}/><h2>{title}</h2><p>{body}</p></article>)}
     </section>
-    <section className="entry panel" id="get-started"><h2>Open your workspace</h2>
+    <section className="panel workflow-strip" aria-label="How recovery works"><h2>How recovery works</h2><ol><li>Report the item</li><li>Review matches</li><li>Verify ownership</li><li>Arrange recovery</li></ol></section>
+    <section className="entry panel" id="get-started"><h2>{register?'Create an account':'Open your workspace'}</h2>
       {config.demo && <><p className="muted">Explore with fictional accounts. Use sample information in this demo.</p><div className="actions">{config.demoUsers.map(profile=><button key={profile.id} className="button light" disabled={busy} onClick={()=>login(profile.id)}>{profile.name} · {profile.role} <ArrowRight size={16}/></button>)}</div></>}
-      {config.firebase && <form className="fields" onSubmit={event=>{event.preventDefault();const values=new FormData(event.currentTarget);void run(()=>post('/session',{email:values.get('email'),password:values.get('password')}),'Signed in.')}}><label>Email<input name="email" type="email" required autoComplete="username"/></label><label>Password<input name="password" type="password" required autoComplete="current-password" minLength={6}/></label><button className="button primary" disabled={busy}>Sign in</button></form>}
-      {!config.firebase&&!config.demo&&<p>Sign-in is unavailable until Firebase Authentication is configured.</p>}
-    </section></main>
+      {config.auth&&<AccountForm key={String(register)} registration={config.registration} register={register} busy={busy} run={(action,message)=>run(async()=>{const result=await action();history.replaceState(null,'','#'+destination);window.dispatchEvent(new HashChangeEvent('hashchange'));return result},message)}/>}
+      {config.registration&&<button className="text-button" onClick={()=>setRegister(!register)}>{register?'I already have an account':'Create an account'}</button>}
+      {!config.auth&&!config.demo&&<p>Sign-in is unavailable until account storage is configured.</p>}
+    </section></main><footer className="landing-footer"><Brand/><p>Public listings contain item details. Ownership evidence and recovery messages stay within the claim workflow.</p></footer>
   </div>
 }
 
-function ReportForm({kind,config,busy,run,done}:{kind:'lost'|'found';config:Config;busy:boolean;run:Run;done:()=>void}) {
+function ReportForm({kind,config,busy,run,done,editing}:{kind:'lost'|'found';config:Config;busy:boolean;run:Run;done:()=>void;editing?:Item}) {
   const requestId=useRef(crypto.randomUUID())
   const [filename,setFilename]=useState('')
-  const [clueCount,setClueCount]=useState(2)
+  const [preview,setPreview]=useState('')
+  const [imageProblem,setImageProblem]=useState('')
+  const [clueCount,setClueCount]=useState(editing ? 0 : 2)
+  const dateDefault=editing ? new Date(Date.parse(editing.occurred)-new Date(editing.occurred).getTimezoneOffset()*60000).toISOString().slice(0,16) : undefined
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault()
     const form=new FormData(event.currentTarget)
@@ -83,39 +116,58 @@ function ReportForm({kind,config,busy,run,done}:{kind:'lost'|'found';config:Conf
       }
       const clues=kind==='found' ? Array.from({length:clueCount},(_,i)=>({question:read('clueType'+i),answer:read('clue'+i)})) :
         read('ownerDetail') ? [{question:'Owner’s private reference',answer:read('ownerDetail')}] : []
-      return post<Item>('/reports',{requestId:requestId.current,kind,name:read('name'),category:read('category'),
-        description:read('description'),color:read('color'),features:read('features'),location:read('location'),
-        occurred:new Date(read('occurred')).toISOString(),clues,photo})
-    },'Report saved.')
+      const payload={requestId:requestId.current,kind,name:read('name'),category:read('category'),
+        description:read('description'),color:read('color'),brand:read('brand'),features:read('features'),location:read('location'),
+        occurred:new Date(read('occurred')).toISOString(),clues,photo,meetingPreference:read('meetingPreference')||undefined}
+      return editing ? api<Item>('/reports/'+editing.id,{method:'PATCH',body:JSON.stringify({...payload,revision:editing.revision})}) : post<Item>('/reports',payload)
+    },editing?'Report updated.':'Report saved.')
     if (response) done()
   }
   return <form className="report-form" onSubmit={submit}>
     <section className="panel"><h2>Item details</h2><p className="muted">Use details that are safe to share on the listing.</p>
-      <div className="fields"><label>Item name<input name="name" required minLength={3} maxLength={80} placeholder="e.g. Forest green bottle"/></label>
-        <label>Category<select name="category" required defaultValue=""><option value="" disabled>Select category</option>{config.categories.map(value=><option key={value}>{value}</option>)}</select></label>
-        <label>Color<input name="color" required minLength={2} maxLength={70} placeholder="e.g. Forest green"/></label>
-        <label>Visible features<input name="features" maxLength={230} placeholder="e.g. Matte finish, black lid"/></label>
-        <label className="wide">Description<textarea name="description" required minLength={12} maxLength={650} rows={4} placeholder="Describe the item so someone can recognize it."/></label>
-        <label className="wide upload"><ImagePlus size={23}/><span>{filename || 'Add a photo'} <small>Optional · JPEG, PNG or WebP · up to 2 MB</small></span><input type="file" name="photo" accept="image/jpeg,image/png,image/webp" onChange={event=>setFilename(event.target.files?.[0]?.name || '')}/></label>
+      <div className="fields"><label>Item name<input name="name" required minLength={3} maxLength={80} defaultValue={editing?.name}/></label>
+        <label>Category<select name="category" required defaultValue={editing?.category||''}><option value="" disabled>Select category</option>{config.categories.map(value=><option key={value}>{value}</option>)}</select></label>
+        <label>Color<input name="color" required minLength={2} maxLength={70} defaultValue={editing?.color}/></label>
+        <label>Brand (optional)<input name="brand" maxLength={80} defaultValue={editing?.brand}/></label>
+        <label className="wide">Visible features<input name="features" maxLength={230} defaultValue={editing?.features}/></label>
+        <label className="wide">Description<textarea name="description" required minLength={12} maxLength={650} rows={4} defaultValue={editing?.description}/></label>
+        <p className="muted wide" id="photo-help">Keep private marks and personal information out of listings. Gemini can process listing text and photos when enabled.</p>
+        <label className="wide upload"><ImagePlus size={23}/><span>{filename || (editing?.image?'Replace photo':'Add a photo')} <small>{kind==='found'&&!editing?'Required':'Optional'} · JPEG, PNG or WebP · up to 2 MB</small></span><input type="file" name="photo" required={kind==='found'&&!editing} aria-describedby="photo-help" accept="image/jpeg,image/png,image/webp" onChange={event=>{
+          const control=event.currentTarget
+          const image=control.files?.[0]
+          setFilename('');setPreview('');setImageProblem('');control.setCustomValidity('')
+          if(!image)return
+          if(image.size>2_000_000||!['image/jpeg','image/png','image/webp'].includes(image.type)){
+            const message='Choose a JPEG, PNG or WebP image up to 2 MB.'
+            control.setCustomValidity(message);setImageProblem(message);return
+          }
+          setFilename(image.name)
+          const reader=new FileReader()
+          reader.onload=()=>{if(control.files?.[0]===image)setPreview(String(reader.result))}
+          reader.readAsDataURL(image)
+        }}/></label>
+        {imageProblem&&<p role="alert" className="wide">{imageProblem}</p>}
+        {(preview||editing?.image)&&<img className="upload-preview wide" src={preview||editing?.image||''} alt="Item photograph preview"/>}
       </div></section>
     <section className="panel"><h2>Location and time</h2><div className="fields">
-      <label>Location<select name="location" defaultValue="" required><option value="" disabled>Select location</option>{config.locations.map(value=><option key={value}>{value}</option>)}</select></label>
-      <label>Approximate date and time<input type="datetime-local" name="occurred" required/></label></div></section>
+      <label>Location<select name="location" defaultValue={editing?.location||''} required><option value="" disabled>Select location</option>{config.locations.map(value=><option key={value}>{value}</option>)}</select></label>
+      <label>Approximate date and time<input type="datetime-local" name="occurred" defaultValue={dateDefault} required/></label>
+      {kind==='found'&&<label>Preferred public handover site (optional)<select name="meetingPreference" defaultValue=""><option value="">Choose during the claim</option>{config.handoverLocations.map(value=><option key={value}>{value}</option>)}</select></label>}</div></section>
     <section className="panel"><h2><LockKeyhole size={19}/> Private ownership details</h2><p className="muted">Keep answers out of the description and photo. Only the verification service checks expected answers.</p>
       {kind==='found' ? <>
         {Array.from({length:clueCount},(_,i)=><div key={i} className="fields clue-row">
           <label>Clue {i+1} type<select name={'clueType'+i} defaultValue={clueTypes[i]}>{clueTypes.map(value=><option key={value}>{value}</option>)}</select></label>
           <label>Expected answer {i+1}<input name={'clue'+i} required minLength={2} maxLength={180} autoComplete="off"/></label>
         </div>)}
-        {clueCount<4 && <button type="button" className="button light" onClick={()=>setClueCount(clueCount+1)}><Plus size={17}/> Add a clue</button>}
+        {clueCount<4 && <button type="button" className="button light" onClick={()=>setClueCount(clueCount ? clueCount+1 : 2)}><Plus size={17}/> {clueCount?'Add a clue':'Replace the saved clues'}</button>}
       </> : <label>Your private reference (optional)<textarea name="ownerDetail" minLength={2} maxLength={180} rows={2}/></label>}
     </section>
-    <button className="button primary" disabled={busy}>{busy ? 'Saving and checking for matches…' : 'Submit '+kind+' report'} <ArrowRight size={17}/></button>
+    <button className="button primary" disabled={busy}>{busy ? 'Saving and checking for matches…' : editing?'Save changes':'Submit '+kind+' report'} <ArrowRight size={17}/></button>
   </form>
 }
 
-function ItemGrid({items,emptyLabel,busy,retry}:{items:Item[];emptyLabel:string;busy:boolean;retry:(id:string)=>void}){
-  return items.length ? <div className="items">{items.map(item=><article className="panel item" key={item.id}><Photo item={item}/><div className="item-content"><div className="row"><Badge>{item.kind==='lost'?'Lost':'Found'}</Badge><span className="muted compact">{item.state}</span></div><h3>{item.name}</h3><p>{item.description}</p><p className="compact"><MapPin size={15}/> {item.location}</p><p className="compact"><Clock3 size={15}/> {when(item.occurred)}</p>{item.mine && ['Reported','Analyzing'].includes(item.state) && <button className="button light" disabled={busy} onClick={()=>retry(item.id)}>Retry analysis</button>}</div></article>)}</div> : <Empty>{emptyLabel}</Empty>
+function ItemGrid({items,emptyLabel,busy,retry,edit,withdraw}:{items:Item[];emptyLabel:string;busy:boolean;retry:(id:string)=>void;edit?:(item:Item)=>void;withdraw?:(item:Item)=>void}){
+  return items.length ? <div className="items">{items.map(item=><article className="panel item" key={item.id}><Photo item={item}/><div className="item-content"><div className="row"><Badge>{item.kind==='lost'?'Lost':'Found'}</Badge><span className="muted compact">{item.state}</span></div><h3>{item.name}</h3><p>{item.description}</p><p className="compact"><MapPin size={15}/> {item.location}</p><p className="compact"><Clock3 size={15}/> {when(item.occurred)}</p>{item.mine && ['Reported','Analyzing'].includes(item.state) && <button className="button light" disabled={busy} onClick={()=>retry(item.id)}>Retry analysis</button>}{item.mine && !['Withdrawn','Recovered'].includes(item.state) && edit && withdraw && <div className="actions"><button className="button light" disabled={busy} onClick={()=>edit(item)}>Edit report</button><button className="text-button" disabled={busy} onClick={()=>withdraw(item)}>Withdraw report</button></div>}</div></article>)}</div> : <Empty>{emptyLabel}</Empty>
 }
 function Browse({data,config,busy,retry}:{data:Data;config:Config;busy:boolean;retry:(id:string)=>void}){
   const [query,setQuery]=useState('')
@@ -140,7 +192,7 @@ function MatchDetail({match,config,run,busy,back}:{match:Match;config:Config;run
   const [code,setCode]=useState<{code:string;expires:string}|null>(null)
   const act=(action:string,extra:object={},message?:string)=>run(()=>post<{ok?:boolean;code?:string;expires?:string}>('/matches/'+match.id,{action,...extra}),message)
   const claimant=match.role==='claimant'
-  const recommended=config.handoverLocations.includes(match.found.location) ? match.found.location : config.handoverLocations[0]
+  const recommended=[match.suggestedHandover,match.found.location].find((place): place is string=>Boolean(place&&config.handoverLocations.includes(place))) || config.handoverLocations[0]
   function fromForm(event:FormEvent<HTMLFormElement>,submit:(data:FormData)=>void) {
     event.preventDefault()
     submit(new FormData(event.currentTarget))
@@ -152,15 +204,15 @@ function MatchDetail({match,config,run,busy,back}:{match:Match;config:Config;run
       {Object.entries(match.intelligence.factors).map(([factor,value])=><div className="factor" key={factor}><span>{factor==='time'?'Timestamp':factor}</span>{value===null ? <span className="muted">Unavailable</span> : <><meter value={value} min={0} max={100} aria-label={factor+' similarity'}/><span>{value} · {Math.round(match.intelligence.weights[factor]*100)}% weight</span></>}</div>)}
       <ul className="reasons">{match.intelligence.reasons.map(reason=><li key={reason}>{reason}</li>)}</ul></section>
     <section className="panel"><h2><Fingerprint size={20}/> Ownership and handover</h2>
-      <p className="muted">{match.status==='Recovered'?'The finder confirmed that the item was returned.': 'Finder approval is required before scheduling the return.'}</p>
+      <p className="muted">{match.questionMethod==='Gemini'?'Gemini-generated questions. ':''}{match.status==='Recovered'?'The finder confirmed that the item was returned.': 'Finder approval is required before scheduling the return.'}</p>
       {match.flagged && <p className="flag"><ShieldCheck size={19}/> Repeated uncertain submissions require careful review.</p>}
-      {config.user?.demoRole && match.lost.name==='Forest green insulated bottle' && claimant && match.status==='Verification Pending' &&
+      {config.user?.demoRole && match.lost.name==='Black water bottle' && claimant && match.status==='Verification Pending' &&
         <details className="demo-hints"><summary>Fictional demo answers</summary><p>Engraving: Pine Trail 07. Tape pattern: Yellow chevrons.</p></details>}
       {claimant && match.status==='Potential Match' && <button className="button primary" disabled={busy} onClick={()=>void act('begin',{},'Ownership check started.')}>Start verification</button>}
       {claimant && match.status==='Verification Pending' && <form className="stack" onSubmit={event=>fromForm(event,form=>void act('verify',{answers:match.questions.map((_,i)=>String(form.get('answer'+i)))},'Answers submitted.'))}>
         <p className="muted">{match.remainingAttempts} attempts remaining</p>{match.questions.map((question,i)=><label key={i}>{question}<input name={'answer'+i} required minLength={2} maxLength={180} autoComplete="off"/></label>)}<button className="button primary" disabled={busy||!match.remainingAttempts}>Submit answers</button></form>}
       {claimant && ['Verified','Manual Review'].includes(match.status) && <p>Waiting for the finder to review this claim.</p>}
-      {!claimant && match.review && ['Verified','Manual Review'].includes(match.status) && <ul className="messages">{match.review.answers.map((answer,i)=><li key={i}><strong>{match.questions[i]}</strong><p>{answer}</p><span className="muted">{({exact:'Exact match',semantic:'Gemini found a semantic match',uncertain:'Requires your judgment'} as Record<string,string>)[match.review?.checks[i] || 'uncertain']}</span></li>)}</ul>}
+      {!claimant && match.review && ['Verified','Manual Review'].includes(match.status) && <ul className="messages">{match.review.answers.map((answer,i)=><li key={i}><strong>{match.questions[i]}</strong><p>{answer}</p><span className="muted">{({exact:'Exact match',semantic:'Gemini found a semantic match','semantic-local':'Locally recognized equivalent wording',uncertain:'Requires your judgment'} as Record<string,string>)[match.review?.checks[i] || 'uncertain']}</span></li>)}</ul>}
       {!claimant && ['Verified','Manual Review'].includes(match.status) && <div className="actions">
         <button className="button primary" disabled={busy} onClick={()=>{if(window.confirm('Approve this claim for a public handover?'))void act('approve',{},'Claim approved.')}}>Approve claim</button>
         <button className="button light" disabled={busy} onClick={()=>{if(window.confirm('Reject and close this claim?'))void act('reject',{},'Claim rejected.')}}>Reject claim</button>
@@ -189,6 +241,7 @@ function App(){
   const [data,setData]=useState<Data>(empty)
   const [page,setPage]=useState<Page>(initialPage)
   const [selected,setSelected]=useState('')
+  const [editing,setEditing]=useState<Item>()
   const [busy,setBusy]=useState(false)
   const [notice,setNotice]=useState('')
   const [error,setError]=useState('')
@@ -211,6 +264,7 @@ function App(){
   function go(next:Page) {
     history.pushState(null,'','#'+next)
     setSelected('')
+    setEditing(undefined)
     setPage(next)
     requestAnimationFrame(()=>title.current?.focus())
   }
@@ -222,10 +276,12 @@ function App(){
     catch(failure){setError(failure instanceof Error ? failure.message : 'Request failed.');return undefined}
     finally{pending.current=false;setBusy(false)}
   }
-  async function login(id:string,seed=false){
+  async function login(id:string,seed=false,destination:Page='dashboard'){
     const result=await run(async()=>{await post('/session',{demoId:id});if(seed)await post('/demo/seed');return true},seed?'Demo reports are ready.':undefined)
-    if(result)go('dashboard')
+    if(result)go(destination)
   }
+  const openEdit=(item:Item)=>{go(item.kind);setEditing(item)}
+  const withdraw=(item:Item)=>{if(window.confirm('Withdraw this report and close its active matches?'))void run(()=>post('/reports/'+item.id+'/withdraw'),'Report withdrawn.')}
   const unread=data.notifications.filter(note=>!note.read).length
   const activeMatch=data.matches.find(match=>match.id===selected)
   const retry=(id:string)=>void run(()=>post('/reports/'+id+'/retry'),'Analysis checked.')
@@ -243,23 +299,25 @@ function App(){
     <nav aria-label="Workspace">{nav.map(({key,label,Icon})=><button key={key} className={page===key?'active':''} aria-current={page===key?'page':undefined} onClick={()=>go(key)}><Icon size={19}/><span>{label}</span>{key==='notifications'&&unread>0&&<b>{unread}</b>}</button>)}</nav>
     <div className="sidebar-foot">{user.demoRole&&<label>Demo identity<select aria-label="Demo identity" disabled={busy} value={user.demoRole} onChange={event=>void login(event.target.value)}>{config.demoUsers.map(profile=><option key={profile.id} value={profile.id}>{profile.name} · {profile.role}</option>)}</select></label>}
       <button className="text-button" disabled={busy} onClick={()=>void run(()=>post('/logout'))}><LogOut size={17}/> Sign out</button></div>
-  </aside><div className="workspace"><header className="topbar"><span><Compass size={17}/> Lost & found workspace</span><span className="user"><span className="avatar">{user.name.split(' ').map(value=>value[0]).slice(0,2).join('').toUpperCase()}</span>{user.name}</span></header>
+  </aside><div className="workspace"><header className="topbar"><span><Compass size={17}/> Lost & found workspace</span><span className="user"><button className="text-button" onClick={()=>go('profile')} aria-label="Open profile"><span className="avatar">{user.name.split(' ').map(value=>value[0]).slice(0,2).join('').toUpperCase()}</span>{user.name}</button></span></header>
   <main id="main" tabIndex={-1} className="workspace-main"><div className="page-title"><div><p className="kicker">{user.demoRole?'DEMO WORKSPACE':'RECLAIMAI WORKSPACE'}</p><h1 ref={title} tabIndex={-1}>{names[page]}</h1></div>{page==='dashboard'&&<button className="button light" onClick={()=>go('activity')}><Activity size={17}/> View activity</button>}</div>
   {statuses}
   {page==='dashboard'&&<>
-    <section className="dash-hero"><div><p className="kicker"><ScanLine size={17}/> LOST & FOUND</p><h2>Find what you’ve lost.<br/>Prove what’s yours.</h2><p>Report an item to start comparing evidence.</p><div className="actions"><button className="button primary" onClick={()=>go('lost')}><Plus size={18}/> Report lost item</button><button className="button ghost" onClick={()=>go('found')}><Plus size={18}/> Report found item</button></div></div><div className="dash-radar" aria-hidden="true"><span/><span/><span/><ScanLine size={51}/></div></section>
+    <section className="dash-hero"><div><p className="kicker"><ScanLine size={17}/> LOST & FOUND</p><h2>Find what you’ve lost.<br/>Prove what’s yours.</h2><p>Welcome, {user.name.split(' ')[0]}. Report an item to start comparing evidence.</p><div className="actions"><button className="button primary" onClick={()=>go('lost')}><Plus size={18}/> Report lost item</button><button className="button ghost" onClick={()=>go('found')}><Plus size={18}/> Report found item</button></div></div><div className="dash-radar" aria-hidden="true"><span/><span/><span/><ScanLine size={51}/></div></section>
     <div className="stats">{counts.map(({label,count,Icon})=><article className="panel" key={label}><Icon size={22}/><strong>{count}</strong><span>{label}</span></article>)}</div>
     <div className="dashboard-grid"><section className="panel"><div className="row"><h2>Match radar</h2><button className="text-button" onClick={()=>go('matches')}>All matches <ArrowRight size={15}/></button></div><MatchList matches={data.matches.slice(0,3)} open={open}/></section>
       <section className="panel"><h2><Sparkles size={20}/> Agent status</h2><div className="row status-row"><span>Gemini</span><Badge>{config.gemini.state}</Badge></div><p className="muted">{config.gemini.state==='Fallback'?'Deterministic matching is available.':config.gemini.model}</p><div className="row status-row"><span>Data storage</span><Badge>{config.storage}</Badge></div></section></div>
+    <div className="dashboard-grid history"><section className="panel"><h2>Claims and recoveries</h2><MatchList matches={data.matches.filter(match=>activeClaim.includes(match.status)).slice(0,4)} open={open}/></section><section className="panel"><div className="row"><h2>Recent notifications</h2><button className="text-button" onClick={()=>go('notifications')}>Open inbox</button></div>{data.notifications.length?<ul className="reasons">{data.notifications.slice(0,3).map(note=><li key={note.id}><button className="text-button" onClick={()=>open(note.matchId)}>{note.message}</button></li>)}</ul>:<Empty>You’re all caught up.</Empty>}</section></div>
     {user.demoRole&&<section className="panel demo-panel"><h2><CircleHelp size={20}/> Guided demo</h2><p>Load the fictional bottle reports. As Maya, answer the ownership questions. Switch to Jordan to approve and schedule a meeting. Switch back to Maya for the code, then return as Jordan to confirm.</p><button className="button light" disabled={busy} onClick={()=>void run(()=>post('/demo/seed'),'Demo reports are ready.')}>Load demo reports</button></section>}
   </>}
-  {(page==='lost'||page==='found')&&<ReportForm key={page} kind={page} config={config} busy={busy} run={run} done={()=>go('reports')}/>}
+  {(page==='lost'||page==='found')&&<ReportForm key={editing?.id||page} kind={page} config={config} busy={busy} run={run} done={()=>go('reports')} editing={editing}/>}
   {page==='browse'&&<Browse data={data} config={config} busy={busy} retry={retry}/>}
   {page==='matches'&&(activeMatch ? <MatchDetail key={activeMatch.id+activeMatch.role} match={activeMatch} config={config} run={run} busy={busy} back={()=>setSelected('')}/> : <section className="panel"><h2>Potential matches</h2><MatchList matches={data.matches} open={open}/></section>)}
   {page==='notifications'&&<section className="panel"><div className="row"><h2>Inbox</h2><button className="button light" disabled={busy||!unread} onClick={()=>void run(()=>post('/notifications/read'),'Inbox marked as read.')}><Check size={17}/> Mark all read</button></div>
     {data.notifications.length ? <ul className="match-list">{data.notifications.map(note=><li key={note.id}><button onClick={()=>open(note.matchId)}><span className="match-icon"><Bell size={18}/></span><span><strong>{note.message}</strong><small>{when(note.at)}</small></span>{!note.read&&<Badge>Unread</Badge>}<ChevronRight size={18}/></button></li>)}</ul>:<Empty>You’re all caught up.</Empty>}</section>}
   {page==='reports'&&<><div className="actions report-actions"><button className="button primary" onClick={()=>go('lost')}><Plus size={17}/> Report lost item</button><button className="button light" onClick={()=>go('found')}><Plus size={17}/> Report found item</button></div>
-    <ItemGrid items={data.items.filter(item=>item.mine)} emptyLabel="You haven’t filed any reports yet." busy={busy} retry={retry}/><section className="panel history"><h2>Recovery history</h2><MatchList matches={data.matches.filter(match=>match.status==='Recovered')} open={open}/></section></>}
+    <ItemGrid items={data.items.filter(item=>item.mine)} emptyLabel="You haven’t filed any reports yet." busy={busy} retry={retry} edit={openEdit} withdraw={withdraw}/><section className="panel history"><h2>Recovery history</h2><MatchList matches={data.matches.filter(match=>match.status==='Recovered')} open={open}/></section></>}
+  {page==='profile'&&<section className="panel"><h2>Account details</h2><dl><dt>Full name</dt><dd>{user.name}</dd>{user.email&&<><dt>Email</dt><dd>{user.email}</dd></>}<dt>Workspace</dt><dd>{user.demoRole?'Fictional demonstration':'Registered account'}</dd></dl><button className="button light" onClick={()=>go('reports')}>View my reports</button></section>}
   {page==='activity'&&<section className="panel"><h2>Completed actions</h2><ActivityList events={data.activity}/></section>}
   </main></div></div>
 }

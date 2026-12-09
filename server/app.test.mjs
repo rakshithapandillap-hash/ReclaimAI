@@ -1,15 +1,20 @@
 import {randomUUID} from 'node:crypto'
+import {mkdtemp,rmdir,unlink} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import request from 'supertest'
 import sharp from 'sharp'
 import {beforeEach,describe,expect,it,vi} from 'vitest'
 import {createApp} from './app.mjs'
-import {createGemini,prepareImage,scoreMatch} from './agents.mjs'
+import {createGemini,prepareImage,reviewAnswers,scoreMatch} from './agents.mjs'
+import {demoPhoto} from './demo.mjs'
 
 const date = '2025-01-01T10:00:00.000Z'
 const later = '2025-01-01T11:00:00.000Z'
 const secret = 'test-only-secret-which-is-never-used-in-production'
 const traits = {name:'Green insulated bottle',category:'Accessories',color:'Green',description:'Forest green insulated bottle with a black twist lid.',features:'black twist lid',location:'Central Library'}
-const report = (kind,overrides={}) => ({...traits,requestId:randomUUID(),kind,occurred:kind==='lost'?date:later,clues:kind==='lost'?[]:[
+const foundPhoto=await demoPhoto(true)
+const report = (kind,overrides={}) => ({...traits,requestId:randomUUID(),kind,occurred:kind==='lost'?date:later,photo:kind==='found'?foundPhoto:undefined,clues:kind==='lost'?[]:[
   {question:'Engraving or label',answer:'Pine Trail 07'},{question:'Mark or pattern',answer:'Yellow chevrons'}
 ],...overrides})
 const action = (agent,id,action,extra={}) => agent.post('/api/matches/'+id).send({action,...extra})
@@ -42,6 +47,7 @@ describe('ReclaimAI API',()=>{
   })
   it('validates and serves image bytes only inside the signed-in workspace',async()=>{
     await maya.post('/api/reports').send(report('lost',{photo:'data:image/png;base64,ZmFrZQ=='})).expect(400)
+    await maya.post('/api/reports').send(report('lost',{photo:'data:image/png;base64,'+'A'.repeat(2_680_000)})).expect(400)
     const png=await sharp({create:{width:20,height:20,channels:3,background:'#24745d'}}).png().toBuffer()
     const photo='data:image/png;base64,'+png.toString('base64')
     const res=await maya.post('/api/reports').send(report('lost',{photo})).expect(201)
@@ -84,7 +90,9 @@ describe('ReclaimAI API',()=>{
     time+=16*60_000
     await action(jordan,id,'confirm',{code:first}).expect(409)
     const second=(await action(maya,id,'code').expect(200)).body.code
-    await action(jordan,id,'confirm',{code:second}).expect(200)
+    await action(jordan,id,'confirm',{code:second==='0000000000'?'0000000001':'0000000000'}).expect(400)
+    const competing=await Promise.all([action(jordan,id,'confirm',{code:second}),action(jordan,id,'confirm',{code:second})])
+    expect(competing.map(response=>response.status).sort()).toEqual([200,409])
     await action(jordan,id,'confirm',{code:second}).expect(409)
     expect((await data(maya)).items.every(item=>item.state==='Recovered')).toBe(true)
   })
@@ -112,9 +120,76 @@ describe('ReclaimAI API',()=>{
     await maya.post('/api/reports').send(report('lost')).expect(201)
     expect((await data(jordan)).matches).toHaveLength(1)
   })
+  it('authorizes edits, closes stale matches, reruns matching, and accepts withdrawal',async()=>{
+    const id=await makePair()
+    const original=(await data(maya)).items.find(item=>item.mine)
+    const update=report('lost',{revision:0,description:'Forest green insulated bottle with black twist lid beside the library desk.'})
+    await jordan.patch('/api/reports/'+original.id).send(update).expect(404)
+    await maya.patch('/api/reports/'+original.id).send(update).expect(200)
+    await maya.patch('/api/reports/'+original.id).send(update).expect(409)
+    expect((await maya.get('/api/matches/'+id)).body.status).toBe('Closed')
+    expect((await data(maya)).matches.some(match=>match.status==='Potential Match')).toBe(true)
+    await maya.post('/api/reports/'+original.id+'/withdraw').send({}).expect(200)
+    expect((await data(jordan)).items.some(item=>item.id===original.id)).toBe(false)
+  })
+  it('rejects an unrelated item even when location and timestamp are compatible',async()=>{
+    await maya.post('/api/reports').send(report('lost')).expect(201)
+    await jordan.post('/api/reports').send(report('found',{
+      name:'Canvas wall clock',description:'An analog wall clock with purple numerals.',color:'Purple',features:'Roman numerals'
+    })).expect(201)
+    expect((await data(maya)).matches).toHaveLength(0)
+  })
+})
+
+describe('Registered account sessions',()=>{
+  it('validates registration, rejects duplicate email, requires credentials and expires or revokes sessions',async()=>{
+    let time=Date.now()
+    const app=createApp({env:{DEMO_MODE:'true',LOCAL_AUTH:'true',SESSION_SECRET:secret,SERVE_FRONTEND:'false'},now:()=>time})
+    const agent=request.agent(app)
+    const profile={name:'Jane Example',email:'jane@example.test',password:'ExamplePassword123',confirmation:'ExamplePassword123'}
+    await agent.post('/api/register').send({...profile,confirmation:'incorrect'}).expect(400)
+    const signup=await agent.post('/api/register').send(profile).expect(200)
+    const token=signup.headers['set-cookie'].find(cookie=>cookie.startsWith('reclaim_account=')&&!cookie.startsWith('reclaim_account=;')).split(';')[0]
+    expect((await agent.get('/api/config').expect(200)).body.user).toMatchObject({name:profile.name,email:profile.email})
+    await agent.post('/api/register').send({...profile,email:'JANE@example.test'}).expect(409)
+    await agent.post('/api/logout').send({}).expect(200)
+    await request(app).get('/api/data').set('Cookie',token).expect(401)
+    await agent.post('/api/session').send({...profile,password:'incorrect'}).expect(401)
+    await agent.post('/api/session').send(profile).expect(200)
+    let next=await agent.post('/api/reports').send(report('lost')).expect(201)
+    const demo=request.agent(app)
+    await signin(demo,'demo:maya')
+    expect((await data(demo)).items.some(item=>item.id===next.body.id)).toBe(false)
+    time+=3600_001
+    await agent.get('/api/data').expect(401)
+  })
+  it('preserves accounts and reports across new local storage instances',async()=>{
+    const directory=await mkdtemp(join(tmpdir(),'reclaimai-test-'))
+    const env={DEMO_MODE:'true',STORAGE:'file',DATA_DIR:directory,SESSION_SECRET:secret,SERVE_FRONTEND:'false'}
+    const credentials={email:'case@example.test',password:'ExamplePassword123'}
+    try{
+      const first=request.agent(createApp({env}))
+      await first.post('/api/register').send({...credentials,name:'Case Example',confirmation:credentials.password}).expect(200)
+      const record=await first.post('/api/reports').send(report('lost')).expect(201)
+      const next=request.agent(createApp({env}))
+      await next.post('/api/session').send(credentials).expect(200)
+      expect((await data(next)).items).toContainEqual(expect.objectContaining({id:record.body.id,mine:true}))
+    }finally{
+      for(const file of ['workflow.json','workflow.json.tmp']){
+        await unlink(join(directory,file)).catch(error=>{if(error.code!=='ENOENT')throw error})
+      }
+      await rmdir(directory)
+    }
+  })
 })
 
 describe('Matching and Gemini adapter',()=>{
+  it('recognizes paraphrases locally without sending a registered claim to Gemini',async()=>{
+    const verify=vi.fn()
+    const result=await reviewAnswers({verify},report('found'),['Pine Trail 07','yellow V-shaped stripes'])
+    expect(result).toEqual({status:'Manual Review',checks:['exact','semantic-local']})
+    expect(verify).not.toHaveBeenCalled()
+  })
   it('redistributes unavailable signals, and rewards nearby compatible reports',()=>{
     const lost=report('lost'),found=report('found')
     const near=scoreMatch(lost,found)
@@ -155,5 +230,13 @@ describe('Matching and Gemini adapter',()=>{
     expect(await ai.compare(report('lost'),report('found'))).toBeNull()
     expect(mock).toHaveBeenCalledTimes(2)
     expect(ai.status().state).toBe('Fallback')
+  })
+  it('uses a fallback model on quota exhaustion and generates questions without expected answers in prompts',async()=>{
+    const mock=vi.fn().mockRejectedValueOnce({status:429}).mockResolvedValueOnce({text:'{"questions":["What was printed on the hidden label?","Which hidden pattern can you identify?"]}'})
+    const ai=createGemini({GEMINI_MODEL:'gemini-3.5-flash-lite',GEMINI_FALLBACK_MODEL:'gemini-3.1-flash-lite'},{models:{generateContent:mock}})
+    expect((await ai.questions(report('found'))).method).toBe('Gemini')
+    expect(mock.mock.calls.map(([request])=>request.model)).toEqual(['gemini-3.5-flash-lite','gemini-3.1-flash-lite'])
+    expect(JSON.stringify(mock.mock.calls)).not.toContain('Pine Trail 07')
+    expect(JSON.stringify(mock.mock.calls)).not.toContain('Yellow chevrons')
   })
 })

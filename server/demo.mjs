@@ -17,10 +17,10 @@ async function render(found) {
     let color=found ? [213+shade,218+shade,205+shade] : [226+shade,220+shade,206+shade]
     const radius=y>161 ? 27-Math.max(0,y-174)*.65 : Math.min(27,15+(y-52)*.68)
     const gloss=Math.round(29*Math.exp(-((relative+12)**2)/77)-12*side/27)
-    if (y>=53&&y<185&&side<radius) color=y>175 ? [142+gloss,163+gloss,152+gloss] : [42+gloss,95+gloss,75+gloss]
+    if (y>=53&&y<185&&side<radius) color=[34+gloss,38+gloss,41+gloss]
     if (y>=35&&y<60&&side<16) {
       const grip=x%3===0 ? 4 : 0
-      color=[32+grip,42+grip,38+grip]
+      color=[146+grip+gloss,152+grip+gloss,158+grip+gloss]
     }
     const offset=(y*width+x)*3
     for(let i=0;i<3;i++) data[offset+i]=color[i]

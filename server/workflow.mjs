@@ -3,6 +3,10 @@ import {HttpError,prepareImage,shortlist,scoreMatch,reviewAnswers,locations,getQ
 
 const codeLifetime = 15*60_000
 const maxAttempts = 3
+const inactiveReports=new Set(['Recovered','Withdrawn'])
+const inactiveMatches=new Set(['Closed','Rejected','Recovered','Withdrawn'])
+const claimInProgress=new Set(['Verification Pending','Verified','Manual Review','Approved','Handover Scheduled'])
+const matchKey=(lost,found)=>[lost.id,lost.revision||0,found.id,found.revision||0].join('_')
 export const find = (collection,id) => Object.hasOwn(collection,id) ? collection[id] : null
 const requireState = (condition,message) => {if (!condition) throw new HttpError(409,message)}
 const event = (state,at,users,subject,agent,action) => {
@@ -31,17 +35,18 @@ const requireRole = (state,match,user,index) => {
   if (parties(state,match)[index] !== user) throw new HttpError(403,'This action belongs to the other participant.')
 }
 function activePair(state,match) {
-  requireState(reportsFor(state,match).every(report => report.state !== 'Recovered'),'One of these items has already been recovered.')
+  requireState(!inactiveMatches.has(match.status)&&reportsFor(state,match).every(report=>!inactiveReports.has(report.state)),'This match is closed.')
 }
 export const itemView = (report,user) => ({
   id:report.id, kind:report.kind, name:report.name, category:report.category, description:report.description,
-  color:report.color, features:report.features, location:report.location, occurred:report.occurred,
+  color:report.color,brand:report.brand||'',features:report.features,location:report.location,occurred:report.occurred,revision:report.revision||0,
   created:report.created, state:report.state, mine:report.owner===user, image:report.image ? '/api/images/'+report.id : null
 })
 export function matchView(state,match,user,now) {
   const [lost,found] = reportsFor(state,match)
   const {id,status,intelligence,questions,attempts,flagged,meeting,messages} = match
-  return {id,status,intelligence,questions,attempts,flagged,meeting,messages,
+  return {id,status,intelligence,questions,questionMethod:match.questionMethod||'Template',attempts,flagged,meeting,messages,
+    suggestedHandover:found.meetingPreference||null,
     remainingAttempts:remainingAttempts(state,match),
     review:found.owner===user ? match.review ?? null : null,
     expired:Boolean(match.code && match.code.expires <= now),
@@ -55,14 +60,17 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
   const digest = (matchId,value) => createHmac('sha256',secret).update(matchId+':'+value).digest('hex')
   const comparisons=new Map()
   async function compare(lost,found) {
-    const key=lost.id+'_'+found.id
+    const key=matchKey(lost,found)
     const active=comparisons.get(key)
     if (active) return active
     const work=(async()=>{
       const withPhoto = async report => ({...report,image:report.image ? await store.getImage(report.image.hash) : null})
       const [left,right] = await Promise.all([withPhoto(lost),withPhoto(found)])
       const semantic=await ai.compare(left,right)
-      return {lostId:lost.id,foundId:found.id,intelligence:scoreMatch(left,right,semantic,weights)}
+      const intelligence=scoreMatch(left,right,semantic,weights)
+      const qualifies=intelligence.score>=54 && (intelligence.factors.description>=22 || (semantic&&intelligence.factors.visual>=80&&intelligence.factors.description>=12))
+      const questions=qualifies ? await ai.questions?.(found) : null
+      return {key,lostId:lost.id,foundId:found.id,intelligence,qualifies,questions}
     })()
     comparisons.set(key,work)
     try {return await work}
@@ -75,6 +83,7 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
       if (report.state !== 'Reported' && !(report.state==='Analyzing' && now()-report.started > 90_000)) return null
       report.state='Analyzing'
       report.started=now()
+      report.analysisId=randomUUID()
       return report
     })
     if (!initial) return
@@ -83,41 +92,86 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
       const vision = await ai.vision(image)
       const snapshot=await store.read()
       const filtered=shortlist({...initial,vision},Object.values(snapshot.reports))
-        .filter(({lost,found})=>!find(snapshot.matches,lost.id+'_'+found.id))
+        .filter(({lost,found})=>!find(snapshot.matches,matchKey(lost,found))&&
+          ((lost.revision||found.revision)||!find(snapshot.matches,lost.id+'_'+found.id)))
       const results=await Promise.all(filtered.map(({lost,found})=>compare(lost,found)))
       await store.change(state => {
         const report = state.reports[id]
-        if (report.started !== initial.started || report.state === 'Recovered') return
+        if (report.analysisId !== initial.analysisId || report.state!=='Analyzing') return
         const at = stamp()
         report.vision = vision
         report.state = 'Open'
         delete report.started
+        delete report.analysisId
         event(state,at,[user],id,'Vision Detective',vision ? 'Gemini extracted visual attributes.' : image ? 'Prepared photo for deterministic comparison.' : 'No photo was submitted.')
         let created=0
-        for (const {lostId,foundId,intelligence} of results) {
-          const id = lostId+'_'+foundId
+        for (const {key:id,lostId,foundId,intelligence,qualifies,questions} of results) {
           const lost = state.reports[lostId]
           const found = state.reports[foundId]
-          if (intelligence.score < 54 || find(state.matches,id) || [lost,found].some(item=>item.state==='Recovered')) continue
-          state.matches[id]={id,lostId,foundId,intelligence,status:'Potential Match',questions:getQuestions(found),attempts:0,flagged:false,meeting:null,messages:[]}
+          if (!qualifies||matchKey(lost,found)!==id||find(state.matches,id)||[lost,found].some(item=>inactiveReports.has(item.state))) continue
+          state.matches[id]={id,lostId,foundId,intelligence,status:'Potential Match',questions:questions?.questions||getQuestions(found),questionMethod:questions?.method||'Template',attempts:0,flagged:false,meeting:null,messages:[]}
           for (const item of [lost,found]) {
             if (item.state !== 'Analyzing') item.state='Potential Match'
             notice(state,at,item.owner,id,'Potential match for '+item.name)
           }
           event(state,at,[lost.owner,found.owner],id,'Matching Detective',`${intelligence.method} comparison identified a ${intelligence.score}/100 match.`)
+          event(state,at,[lost.owner,found.owner],id,'Ownership Detective',questions?.method==='Gemini'?'Gemini generated ownership questions from clue categories.':'Prepared template questions from the finder’s clue categories.')
           created++
         }
-        if (Object.values(state.matches).some(match => match.lostId===id || match.foundId===id)) report.state='Potential Match'
+        if (Object.values(state.matches).some(match=>!inactiveMatches.has(match.status)&&(match.lostId===id||match.foundId===id))) report.state='Potential Match'
         event(state,at,[user],id,'Matching Detective',`Checked ${results.length} shortlisted reports and created ${created} new matches.`)
       })
     } catch {
       await store.change(state => {
         const report = state.reports[id]
-        if (report.state !== 'Analyzing' || report.started !== initial.started) return
+        if (report.state !== 'Analyzing' || report.analysisId !== initial.analysisId) return
         report.state='Reported'
         event(state,stamp(),[user],id,'Orchestrator','Analysis interrupted. The report is ready to retry.')
       })
     }
+  }
+  async function revise(id,user,input) {
+    const update=Boolean(input)
+    const validate=state=>{
+      const report=find(state.reports,id)
+      if(!report||report.owner!==user)throw new HttpError(404,'Report not found.')
+      requireState(!inactiveReports.has(report.state),'This report is closed.')
+      if(update)requireState(report.kind===input.kind&&(report.revision||0)===input.revision,'This report changed. Refresh before saving.')
+      const matches=Object.values(state.matches).filter(match=>
+        (match.lostId===id||match.foundId===id)&&!inactiveMatches.has(match.status))
+      if(update)requireState(!matches.some(match=>claimInProgress.has(match.status)),'Editing is unavailable during an active claim. Withdraw the report to cancel it.')
+      return {report,matches}
+    }
+    validate(await store.read())
+    const image=update ? await prepareImage(input.photo) : null
+    if(image)await store.putImage(image)
+    await store.change(state=>{
+      const {report,matches}=validate(state)
+      if(update){
+        const {photo,requestId,revision,clues,...fields}=input
+        Object.assign(report,fields,{revision:revision+1,state:'Reported',vision:null})
+        delete report.demoFixture
+        if(clues.length)report.clues=clues
+        if(image)report.image={hash:image.hash,pixels:image.pixels}
+      } else report.state='Withdrawn'
+      delete report.analysisId
+      delete report.started
+      const at=stamp()
+      for(const match of matches){
+        match.status=update?'Closed':'Withdrawn'
+        delete match.code
+        delete match.pending
+        const participants=parties(state,match)
+        const other=participants.find(person=>person!==user)
+        event(state,at,participants,match.id,'Orchestrator',update?'A revised report closed this match.':'A participant withdrew their report.')
+        notice(state,at,other,match.id,update?'A report changed. This match is closed.':'A participant withdrew their report.')
+        const counterpart=reportsFor(state,match).find(item=>item.id!==id)
+        if(counterpart.state==='Potential Match'&&!Object.values(state.matches).some(candidate=>!inactiveMatches.has(candidate.status)&&(candidate.lostId===counterpart.id||candidate.foundId===counterpart.id)))counterpart.state='Open'
+      }
+      event(state,at,[user],id,'Orchestrator',update?'Report updated and queued for reanalysis.':'Report withdrawn.')
+    })
+    if(update)await analyze(id,user)
+    return itemView((await store.read()).reports[id],user)
   }
   async function submit(input,user) {
     const {photo,requestId,...fields} = input
@@ -167,7 +221,7 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
           match.attempts++
           const attemptId = randomUUID()
           match.pending={id:attemptId,started:now()}
-          return {clues:found.clues, attemptId}
+          return {clues:found.clues,demoFixture:found.demoFixture===true,attemptId}
         }
         case 'approve':
         case 'reject':
@@ -239,7 +293,7 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
     if (result?.wrongCode) throw new HttpError(400,'The recovery code was incorrect.')
     if (result?.clues) {
       let review
-      try {review=await reviewAnswers(ai,{clues:result.clues},input.answers)}
+      try {review=await reviewAnswers(ai,{clues:result.clues,demoFixture:result.demoFixture},input.answers)}
       catch {review={status:'Manual Review',checks:input.answers.map(()=>'uncertain')}}
       await store.change(state=>{
         const match = authorizedMatch(state,id,user)
@@ -255,7 +309,7 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
     }
     return result?.code ? result : {ok:true}
   }
-  return {submit,analyze,act}
+  return {submit,analyze,act,revise}
 }
 
 export const meetingOptions = locations.map(location=>location.name)

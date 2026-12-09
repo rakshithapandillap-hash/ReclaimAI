@@ -5,7 +5,7 @@ import {createApp} from '../server/app.mjs'
 
 let server,url
 test.beforeAll(async()=>{
-  server=createApp({env:{DEMO_MODE:'true',STORAGE:'memory'}}).listen(0,'127.0.0.1')
+  server=createApp({env:{DEMO_MODE:'true',STORAGE:'memory',LOCAL_AUTH:'true'}}).listen(0,'127.0.0.1')
   await once(server,'listening')
   url='http://127.0.0.1:'+server.address().port
 })
@@ -22,10 +22,22 @@ test('demo claimant and finder complete a private recovery',async({page})=>{
   await page.getByRole('button',{name:'Try the guided demo'}).click()
   async function open(){
     await page.getByRole('button',{name:'Match radar',exact:true}).click()
-    await page.getByRole('button',{name:/Forest green insulated bottle/}).click()
+    await page.getByRole('button',{name:/Black water bottle/}).click()
   }
   await open()
   await page.getByRole('button',{name:'Start verification'}).click()
+  await page.getByLabel('What is engraved underneath the bottle?').fill('Lakeside')
+  await page.getByLabel('What pattern is on the tape inside the lid?').fill('Blue squares')
+  await page.getByRole('button',{name:'Submit answers'}).click()
+  await expect(page.getByText('Manual Review',{exact:true})).toBeVisible()
+  await page.getByLabel('Demo identity').selectOption('demo:jordan')
+  await expect(page.locator('.user')).toContainText('Jordan Reed')
+  await open()
+  await page.getByRole('button',{name:'Allow another attempt'}).click()
+  await expect(page.getByText('Verification Pending',{exact:true})).toBeVisible()
+  await page.getByLabel('Demo identity').selectOption('demo:maya')
+  await expect(page.locator('.user')).toContainText('Maya Chen')
+  await open()
   await page.getByLabel('What is engraved underneath the bottle?').fill('Pine Trail 07')
   await page.getByLabel('What pattern is on the tape inside the lid?').fill('Yellow chevrons')
   await page.getByRole('button',{name:'Submit answers'}).click()
@@ -53,6 +65,33 @@ test('demo claimant and finder complete a private recovery',async({page})=>{
   await expect(page.getByText('The finder confirmed that the item was returned.')).toBeVisible()
   await page.getByRole('button',{name:'My reports'}).click()
   await expect(page.getByRole('heading',{name:'Recovery history'})).toBeVisible()
+})
+
+test('registration, login and keyboard navigation open the private profile',async({page})=>{
+  await page.goto(url)
+  await page.getByRole('link',{name:'Sign up'}).click()
+  await page.getByLabel('Full name').fill('Taylor Example')
+  await page.getByLabel('Email',{exact:true}).fill('taylor@example.test')
+  await page.getByLabel('Password',{exact:true}).fill('MyExamplePassword2026')
+  await page.getByLabel('Confirm password').fill('MyExamplePassword2026')
+  await page.getByRole('button',{name:'Show passwords'}).click()
+  await expect(page.getByLabel('Password',{exact:true})).toHaveAttribute('type','text')
+  await page.getByRole('button',{name:'Create account',exact:true}).click()
+  await page.getByRole('button',{name:'Open profile'}).click()
+  await expect(page.getByText('taylor@example.test',{exact:true})).toBeVisible()
+  const skip=page.getByRole('link',{name:'Skip to content'})
+  await skip.focus()
+  await skip.press('Enter')
+  await expect(page.getByRole('main')).toBeFocused()
+  await page.getByRole('button',{name:'Sign out'}).click()
+  await page.getByRole('link',{name:'Log in'}).click()
+  await page.getByLabel('Email',{exact:true}).fill('taylor@example.test')
+  await page.getByLabel('Password',{exact:true}).fill('incorrect-password')
+  await page.getByRole('button',{name:'Sign in',exact:true}).click()
+  await expect(page.getByRole('alert')).toContainText('could not be verified')
+  await page.getByLabel('Password',{exact:true}).fill('MyExamplePassword2026')
+  await page.getByRole('button',{name:'Sign in',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'Overview'})).toBeVisible()
 })
 
 test('mobile lost and found reports support search, image upload and matching',async({page})=>{
