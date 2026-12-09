@@ -7,7 +7,7 @@ import {z} from 'zod'
 import {categories,createGemini,HttpError} from './agents.mjs'
 import {createStore} from './store.mjs'
 import {createAccounts} from './accounts.mjs'
-import {demoPhoto} from './demo.mjs'
+import {demoCatalogue,demoPhoto} from './demo.mjs'
 import {authorizedMatch,createWorkflow,find,itemView,matchView,meetingOptions} from './workflow.mjs'
 
 const text = (min,max) => z.string().trim().min(min).max(max)
@@ -173,13 +173,15 @@ export function createApp({env=process.env,ai=createGemini(env),store=createStor
   app.post('/api/demo/seed',limiter(8),async(req,res)=>{
     const space=req.user.space
     if (!demo || !space) throw new HttpError(404,'Demo is unavailable.')
+    const owners={lost:scopeDemo(space,demoUsers[0].id),found:scopeDemo(space,demoUsers[1].id)}
     const item={name:'Black water bottle',category:'Bottles',color:'Black',features:'Silver lid',scope:space}
-    await workflow.submit({...item,location:'Central Library',description:'Black insulated bottle with a silver screw-on lid. Left by the library reading area.',requestId:demoIds.lost,kind:'lost',occurred:safeDate(3,now()),clues:[],photo:await demoPhoto(false)},scopeDemo(space,demoUsers[0].id))
+    await workflow.submit({...item,location:'Central Library',description:'Black insulated bottle with a silver screw-on lid. Left by the library reading area.',requestId:demoIds.lost,kind:'lost',occurred:safeDate(3,now()),clues:[],photo:await demoPhoto(false)},owners.lost)
     await workflow.submit({...item,demoFixture:true,location:'Library Entrance',description:'Dark reusable flask with a brushed silver cap. Picked it up by the library doors.',requestId:demoIds.found,kind:'found',occurred:safeDate(3-20/60,now()),photo:await demoPhoto(true),clues:[
       {type:'Engraving or label',question:'What is engraved underneath the bottle?',answer:'Pine Trail 07'},
       {type:'Mark or pattern',question:'What pattern is on the tape inside the lid?',answer:'Yellow chevrons'}
-    ]},scopeDemo(space,demoUsers[1].id))
-    res.json({ok:true})
+    ]},owners.found)
+    await workflow.seedCatalogue(demoCatalogue(),owners,space)
+    res.json({ok:true,lost:6,found:6})
   })
   app.use('/api',(_req,_res,next)=>next(new HttpError(404,'API route not found.')))
   if (env.SERVE_FRONTEND!=='false') {

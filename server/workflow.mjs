@@ -58,7 +58,9 @@ export function matchView(state,match,user,now) {
 export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
   const stamp = () => new Date(now()).toISOString()
   const digest = (matchId,value) => createHmac('sha256',secret).update(matchId+':'+value).digest('hex')
+  const reportId=(owner,key)=>digest(owner,key).slice(0,32)
   const comparisons=new Map()
+  const catalogueImages=new Map()
   async function compare(lost,found) {
     const key=matchKey(lost,found)
     const active=comparisons.get(key)
@@ -175,9 +177,10 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
   }
   async function submit(input,user) {
     const {photo,requestId,...fields} = input
-    const id = createHmac('sha256',secret).update(user+':'+requestId).digest('hex').slice(0,32)
+    const id = reportId(user,requestId)
     const assertCapacity=state=>{
-      if (Object.keys(state.reports).length >= 160 || Object.values(state.reports).filter(report=>report.owner===user).length >= 35) throw new HttpError(429,'Report limit reached for this workspace.')
+      const reports=Object.values(state.reports).filter(report=>!report.demoCatalogue)
+      if (reports.length >= 160 || reports.filter(report=>report.owner===user).length >= 35) throw new HttpError(429,'Report limit reached for this workspace.')
     }
     const snapshot=await store.read()
     if (!find(snapshot.reports,id)) {
@@ -193,6 +196,32 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
     }
     await analyze(id,user)
     return itemView((await store.read()).reports[id],user)
+  }
+  async function seedCatalogue(entries,owners,scope) {
+    const snapshot=await store.read()
+    const missing=entries.map(entry=>({
+      entry,owner:owners[entry.kind],id:reportId(owners[entry.kind],entry.key)
+    })).filter(record=>!find(snapshot.reports,record.id))
+    if(!missing.length)return
+    const created=stamp()
+    const prepared=await Promise.all(missing.map(async ({entry,owner,id})=>{
+      const {key,hours,photo,...fields}=entry
+      if(!catalogueImages.has(key)){
+        const pending=(async()=>{
+          const image=await prepareImage(await photo())
+          await store.putImage(image)
+          return {hash:image.hash}
+        })()
+        catalogueImages.set(key,pending)
+        pending.catch(()=>{if(catalogueImages.get(key)===pending)catalogueImages.delete(key)})
+      }
+      return {...fields,owner,id,scope,created,occurred:new Date(Date.parse(created)-hours*3600_000).toISOString(),
+        demoCatalogue:true,image:await catalogueImages.get(key),state:'Open',vision:null}
+    }))
+    // Seed browsing examples together. Gemini runs only for the separately submitted guided pair.
+    await store.change(state=>{
+      for(const report of prepared)if(!find(state.reports,report.id))state.reports[report.id]=report
+    })
   }
   async function act(id,user,input) {
     const at = stamp()
@@ -309,7 +338,7 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
     }
     return result?.code ? result : {ok:true}
   }
-  return {submit,analyze,act,revise}
+  return {submit,seedCatalogue,analyze,act,revise}
 }
 
 export const meetingOptions = locations.map(location=>location.name)
