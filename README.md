@@ -23,7 +23,6 @@ Open the URL printed by the server, usually [http://localhost:8080](http://local
 For desktop Chrome testing on Windows, run the following from Windows PowerShell, then leave the first terminal open.
 
 ```powershell
-Set-Location -LiteralPath 'C:\Users\asha poornima\Documents\Codex\2026-12-09\can\outputs\ReclaimAI'
 Get-NetTCPConnection -LocalPort 8781 -State Listen -ErrorAction SilentlyContinue |
   ForEach-Object { Get-Process -Id $_.OwningProcess | Select-Object Id, ProcessName }
 $env:PORT = '8781'
@@ -121,6 +120,10 @@ Set `PLAYWRIGHT_CHANNEL=chrome` to use an installed Google Chrome. Backend tests
 - The TypeScript check and production build passed. The development server served the UI and denied requests for the environment file, backend code and a test file in the private store.
 - A fresh dependency audit reported zero known vulnerabilities. Both configured Gemini IDs returned structured JSON from live image requests. A live seeded workflow produced a Gemini-assisted match with all four signals, generated two questions, and created a notification. Verification with real Firestore and Firebase resources and building the Docker image remain release checks. A local subprocess simulated Cloud Run's injected port, health endpoint, demo storage and secure cookie flags.
 
+## Deploy to Vercel
+
+For the hackathon submission, follow the [Vercel and public GitHub guide](VERCEL.md). The existing Express API remains same-origin and stores deployment data in Firestore. The guide includes the publish commands, protected environment variables and public URL checks.
+
 ## Deploy to Cloud Run
 
 Run these commands from the repository root in Cloud Shell or a configured Bash terminal after approving cloud resource creation. Enable billing and ensure your user has Cloud Run source-deployment permissions in your chosen project. For a first-time setup, see [Cloud Run source deployment prerequisites](https://docs.cloud.google.com/run/docs/deploying-source-code).
@@ -152,7 +155,7 @@ For a credential-free deployment using Docker locally, run `docker build -t recl
 
 ## Repository submission
 
-Publish only after authorization. Keep the local repository on `main` and create the public repository without initialization files. When GitHub CLI is authenticated, use `gh repo create reclaimai --public --source=. --remote=origin --push`. Verify the remote has exactly one branch and the repository is below 10 MB. Submit the HTTPS remote URL ending in `.git`.
+Use the reviewed snapshot publication commands in [the Vercel guide](VERCEL.md) after approval. Verify the public repository has exactly one branch and is below 10 MB. Submit the HTTPS repository URL ending in `.git` and the verified production Vercel URL.
 
 ## Security, privacy and limits
 

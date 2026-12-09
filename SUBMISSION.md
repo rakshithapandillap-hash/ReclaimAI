@@ -29,7 +29,7 @@ ReclaimAI turns reports into explainable leads and guides a claimant and finder 
 
 ## Deployment and submission
 
-The live Gemini IDs are `models/gemini-3.5-flash-lite` and `models/gemini-3.1-flash-lite`. A local Cloud Run simulation passed on an injected port with secure cookies. File mode now fails fast on Cloud Run, where durable data needs Firestore. The Docker context is allowlisted. A Docker image build, live Firestore/Firebase integration, public GitHub publication, and deployment remain pending. See [Cloud Run setup](README.md#deploy-to-cloud-run) for the Starter Tier and organizer-project paths.
+The live Gemini IDs are `models/gemini-3.5-flash-lite` and `models/gemini-3.1-flash-lite`. The Vercel configuration serves the existing Vite build and routes same-origin API requests to Express. The Vercel adapter tests passed against local simulated requests with secure cookies. Vercel requires Firestore for durable data. See the [Vercel and GitHub guide](VERCEL.md) for a privacy-reviewed publication snapshot, the environment settings, and production URL checks. Live Firestore on Vercel, public publication, and deployment remain pending.
 
 ## LinkedIn draft for approval
 

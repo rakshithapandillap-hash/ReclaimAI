@@ -1,0 +1,15 @@
+.env*
+.reclaimai-data/
+.git/
+.vercel/
+node_modules/
+dist/
+test-results/
+playwright-report/
+coverage/
+e2e/
+server/*.test.mjs
+server/smoke.mjs
+credentials*.json
+service-account*.json
+*.log

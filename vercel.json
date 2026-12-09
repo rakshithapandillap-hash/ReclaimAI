@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/dispatch.mjs": { "maxDuration": 180 }
+  },
+  "routes": [
+    { "src": "/api(?:/(.*))?", "dest": "/api/dispatch?__reclaim_path=$1" },
+    { "handle": "filesystem" },
+    { "src": "/((?!assets/|.*\\.).*)", "dest": "/index.html" }
+  ]
+}

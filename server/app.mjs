@@ -48,11 +48,14 @@ const limiter = (limit,windowMs=60_000,keyGenerator) => rateLimit({limit,windowM
 
 export function createApp({env=process.env,ai=createGemini(env),store=createStore(env),now=Date.now}={}) {
   const app = express()
-  const cloud = Boolean(env.K_SERVICE)
+  const vercel = env.VERCEL === '1'
+  const cloud = Boolean(env.K_SERVICE) || vercel
   const demo = env.DEMO_MODE === 'true' || (!cloud && env.DEMO_MODE !== 'false')
   const secret = env.SESSION_SECRET || randomBytes(32).toString('hex')
   const accounts=createAccounts({env,store,now})
-  if (cloud && (!demo||accounts.enabled) && (!env.SESSION_SECRET || env.SESSION_SECRET.length<32)) throw new Error('Cloud Run signed sessions require SESSION_SECRET of at least 32 characters.')
+  if ((vercel || (cloud && (!demo || accounts.enabled))) && (!env.SESSION_SECRET || env.SESSION_SECRET.length<32)) {
+    throw new Error('Hosted signed sessions require SESSION_SECRET of at least 32 characters.')
+  }
   const workflow = createWorkflow({store,ai,secret,now,weights:env.MATCH_WEIGHTS ? z.record(z.string(),z.number().finite().nonnegative()).parse(JSON.parse(env.MATCH_WEIGHTS)) : undefined})
   const sign = payload => createHmac('sha256',secret).update(payload).digest()
   const encode = value => {
