@@ -202,7 +202,6 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
     const missing=entries.map(entry=>({
       entry,owner:owners[entry.kind],id:reportId(owners[entry.kind],entry.key)
     })).filter(record=>!find(snapshot.reports,record.id))
-    if(!missing.length)return
     const created=stamp()
     const prepared=await Promise.all(missing.map(async ({entry,owner,id})=>{
       const {key,hours,photo,...fields}=entry
@@ -210,7 +209,7 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
         const pending=(async()=>{
           const image=await prepareImage(await photo())
           await store.putImage(image)
-          return {hash:image.hash}
+          return {hash:image.hash,pixels:image.pixels}
         })()
         catalogueImages.set(key,pending)
         pending.catch(()=>{if(catalogueImages.get(key)===pending)catalogueImages.delete(key)})
@@ -221,6 +220,26 @@ export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
     // Seed browsing examples together. Gemini runs only for the separately submitted guided pair.
     await store.change(state=>{
       for(const report of prepared)if(!find(state.reports,report.id))state.reports[report.id]=report
+      const examples=[
+        ['headphones','Recovered','The sample headphones were returned to their owner.'],
+        ['backpack','Verified','Ownership was verified for the sample backpack.'],
+        ['notebook','Verification Pending','An ownership check is pending for the sample notebook.']
+      ]
+      for(const [key,status,message] of examples){
+        const lost=find(state.reports,reportId(owners.lost,key+':lost'))
+        const found=find(state.reports,reportId(owners.found,key+':found'))
+        if(!lost?.demoCatalogue||!found?.demoCatalogue||lost.scope!==scope||found.scope!==scope)continue
+        const id=matchKey(lost,found)
+        if(find(state.matches,id)||lost.revision||found.revision||lost.state!=='Open'||found.state!=='Open')continue
+        const intelligence=scoreMatch(lost,found,null,weights)
+        state.matches[id]={id,lostId:lost.id,foundId:found.id,intelligence,status,questions:getQuestions(found),
+          questionMethod:'Template',attempts:0,flagged:false,meeting:null,messages:[]}
+        for(const report of [lost,found]){
+          report.state=status==='Recovered'?'Recovered':'Potential Match'
+          notice(state,created,report.owner,id,message)
+        }
+        event(state,created,[lost.owner,found.owner],id,'Guided demo',message)
+      }
     })
   }
   async function act(id,user,input) {

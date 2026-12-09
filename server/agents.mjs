@@ -54,7 +54,8 @@ export function createGemini(env = process.env, client) {
   let activeModel=primary
   const timeout=Number(env.GEMINI_TIMEOUT_MS || 12000)
   const timeoutMs=Number.isSafeInteger(timeout)&&timeout>=1000&&timeout<=20000 ? timeout : 12000
-  const ai = client || (env.GEMINI_API_KEY && new GoogleGenAI({apiKey:env.GEMINI_API_KEY, httpOptions:{timeout:timeoutMs}}))
+  const apiKey=env.GEMINI_API_KEY?.trim()
+  const ai = client || (apiKey && new GoogleGenAI({vertexai:false,apiKey,httpOptions:{timeout:timeoutMs}}))
   let state = ai ? 'Ready' : 'Fallback'
   let lastIssue=null
   const cache = new Map()
@@ -96,11 +97,17 @@ export function createGemini(env = process.env, client) {
       } catch (error) {
         const status=Number(error.status)
         const detail=String(error.message||'').toLowerCase()
-        lastIssue=[401,403].includes(status)||/api.key.{0,20}(invalid|not valid)/.test(detail) ? 'credentials' :
+        lastIssue=[401,403].includes(status)||/api.key.{0,24}(invalid|not valid|expired|blocked)/.test(detail) ? 'credentials' :
           status===429 ? 'rate-limit' : status===404 ? 'model-unavailable' :
+          /location is not supported|region is not supported/.test(detail) ? 'region-unavailable' :
           status===504||/timeout|deadline|aborted/.test(detail) ? 'timeout' :
           status>=500 ? 'provider-unavailable' :
+          /fetch failed|network error|econnreset|enotfound/.test(detail) ? 'network' :
           error instanceof SyntaxError||error instanceof z.ZodError ? 'invalid-response' : 'provider-rejected'
+        if(env.VERCEL==='1'){
+          // SDK errors may contain user content or credentials. Emit only a category and status.
+          console.warn('Gemini provider request failed',{issue:lastIssue,status:Number.isInteger(status)?status:null})
+        }
         if ([404,429,503].includes(status)) {
           allowance.cooldown = Date.now()+(status===404 ? 300_000 : 60_000)
           return null
