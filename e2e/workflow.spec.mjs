@@ -1,0 +1,92 @@
+import {test,expect} from '@playwright/test'
+import {once} from 'node:events'
+import sharp from 'sharp'
+import {createApp} from '../server/app.mjs'
+
+let server,url
+test.beforeAll(async()=>{
+  server=createApp({env:{DEMO_MODE:'true',STORAGE:'memory'}}).listen(0,'127.0.0.1')
+  await once(server,'listening')
+  url='http://127.0.0.1:'+server.address().port
+})
+test.afterAll(async()=>{
+  if (server?.listening) await new Promise(resolve=>{
+    server.close(resolve)
+    server.closeAllConnections()
+  })
+})
+
+test('demo claimant and finder complete a private recovery',async({page})=>{
+  page.on('dialog',dialog=>dialog.accept())
+  await page.goto(url)
+  await page.getByRole('button',{name:'Try the guided demo'}).click()
+  async function open(){
+    await page.getByRole('button',{name:'Match radar',exact:true}).click()
+    await page.getByRole('button',{name:/Forest green insulated bottle/}).click()
+  }
+  await open()
+  await page.getByRole('button',{name:'Start verification'}).click()
+  await page.getByLabel('What is engraved underneath the bottle?').fill('Pine Trail 07')
+  await page.getByLabel('What pattern is on the tape inside the lid?').fill('Yellow chevrons')
+  await page.getByRole('button',{name:'Submit answers'}).click()
+  await expect(page.getByText('Waiting for the finder to review this claim.')).toBeVisible()
+  await page.getByLabel('Demo identity').selectOption('demo:jordan')
+  await expect(page.locator('.user')).toContainText('Jordan Reed')
+  await open()
+  await page.getByRole('button',{name:'Approve claim'}).click()
+  const tomorrow=new Date(Date.now()+86400_000)
+  const localTime=new Date(tomorrow.getTime()-tomorrow.getTimezoneOffset()*60_000).toISOString().slice(0,16)
+  await page.getByLabel('Meeting date and time').fill(localTime)
+  await page.getByRole('button',{name:'Schedule handover'}).click()
+  await expect(page.getByText('Handover Scheduled',{exact:true})).toBeVisible()
+  await page.getByLabel('Demo identity').selectOption('demo:maya')
+  await expect(page.locator('.user')).toContainText('Maya Chen')
+  await open()
+  await page.getByRole('button',{name:'Generate recovery code'}).click()
+  await expect(page.locator('output')).toBeVisible()
+  const code=(await page.locator('output').innerText()).match(/^[A-F0-9]{10}/)[0]
+  await page.getByLabel('Demo identity').selectOption('demo:jordan')
+  await expect(page.locator('.user')).toContainText('Jordan Reed')
+  await open()
+  await page.getByLabel('Recovery code from claimant').fill(code)
+  await page.getByRole('button',{name:'Confirm returned'}).click()
+  await expect(page.getByText('The finder confirmed that the item was returned.')).toBeVisible()
+  await page.getByRole('button',{name:'My reports'}).click()
+  await expect(page.getByRole('heading',{name:'Recovery history'})).toBeVisible()
+})
+
+test('mobile lost and found reports support search, image upload and matching',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(url)
+  await page.getByRole('button',{name:/Maya Chen/}).click()
+  await page.getByRole('button',{name:'Report lost item'}).click()
+  await page.getByLabel('Item name').fill('Blue field notebook')
+  await page.getByLabel('Category').selectOption('Books')
+  await page.getByLabel('Color').fill('Blue')
+  await page.getByLabel('Description').fill('A hardcover blue notebook with grid pages.')
+  await page.getByRole('combobox',{name:'Location',exact:true}).selectOption('Central Library')
+  await page.getByLabel('Approximate date and time').fill('2024-10-01T12:30')
+  await page.getByRole('button',{name:'Submit lost report'}).click()
+  await expect(page.getByRole('heading',{name:'Blue field notebook'})).toBeVisible()
+  await page.getByRole('button',{name:'Browse items'}).click()
+  await page.getByLabel('Search reports').fill('field notebook')
+  await expect(page.getByRole('heading',{name:'Blue field notebook'})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByLabel('Demo identity').selectOption('demo:jordan')
+  await expect(page.locator('.user')).toContainText('Jordan Reed')
+  await page.getByRole('button',{name:'Report found item'}).click()
+  await page.getByLabel('Item name').fill('Blue field notebook')
+  await page.getByLabel('Category').selectOption('Books')
+  await page.getByLabel('Color').fill('Blue')
+  await page.getByLabel('Description').fill('A hardcover blue notebook with grid pages.')
+  await page.getByRole('combobox',{name:'Location',exact:true}).selectOption('Central Library')
+  await page.getByLabel('Approximate date and time').fill('2024-10-01T13:00')
+  await page.getByLabel('Expected answer 1').fill('Trail coordinates 12N')
+  await page.getByLabel('Expected answer 2').fill('A silver star inside the cover')
+  const buffer=await sharp({create:{width:20,height:20,channels:3,background:'#245b8e'}}).png().toBuffer()
+  await page.locator('input[type=file]').setInputFiles({name:'notebook.png',mimeType:'image/png',buffer})
+  await page.getByRole('button',{name:'Submit found report'}).click()
+  await expect(page.getByAltText('Blue field notebook')).toBeVisible()
+  await page.getByRole('button',{name:'Match radar',exact:true}).click()
+  await expect(page.getByRole('button',{name:/Blue field notebook/})).toBeVisible()
+})

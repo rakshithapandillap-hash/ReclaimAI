@@ -1,0 +1,261 @@
+import {randomBytes, randomUUID, createHmac, timingSafeEqual} from 'node:crypto'
+import {HttpError,prepareImage,shortlist,scoreMatch,reviewAnswers,locations,getQuestions} from './agents.mjs'
+
+const codeLifetime = 15*60_000
+const maxAttempts = 3
+export const find = (collection,id) => Object.hasOwn(collection,id) ? collection[id] : null
+const requireState = (condition,message) => {if (!condition) throw new HttpError(409,message)}
+const event = (state,at,users,subject,agent,action) => {
+  state.events.push({id:randomUUID(),at,users,subject,agent,action})
+  if (state.events.length > 600) state.events.shift()
+}
+const notice = (state,at,user,matchId,message) => {
+  state.notifications.push({id:randomUUID(),at,user,matchId,message,read:false})
+  if (state.notifications.length > 600) state.notifications.shift()
+}
+const reportsFor = (state,match) => [state.reports[match.lostId],state.reports[match.foundId]]
+const parties = (state,match) => reportsFor(state,match).map(report => report.owner)
+const remainingAttempts = (state,match) => {
+  const owner=state.reports[match.lostId].owner
+  const used=Object.values(state.matches)
+    .filter(other=>other.foundId===match.foundId && state.reports[other.lostId].owner===owner)
+    .reduce((sum,other)=>sum+other.attempts,0)
+  return Math.max(0,maxAttempts-used)
+}
+export function authorizedMatch(state,id,user) {
+  const match = find(state.matches,id)
+  if (!match || !parties(state,match).includes(user)) throw new HttpError(404,'Match not found.')
+  return match
+}
+const requireRole = (state,match,user,index) => {
+  if (parties(state,match)[index] !== user) throw new HttpError(403,'This action belongs to the other participant.')
+}
+function activePair(state,match) {
+  requireState(reportsFor(state,match).every(report => report.state !== 'Recovered'),'One of these items has already been recovered.')
+}
+export const itemView = (report,user) => ({
+  id:report.id, kind:report.kind, name:report.name, category:report.category, description:report.description,
+  color:report.color, features:report.features, location:report.location, occurred:report.occurred,
+  created:report.created, state:report.state, mine:report.owner===user, image:report.image ? '/api/images/'+report.id : null
+})
+export function matchView(state,match,user,now) {
+  const [lost,found] = reportsFor(state,match)
+  const {id,status,intelligence,questions,attempts,flagged,meeting,messages} = match
+  return {id,status,intelligence,questions,attempts,flagged,meeting,messages,
+    remainingAttempts:remainingAttempts(state,match),
+    review:found.owner===user ? match.review ?? null : null,
+    expired:Boolean(match.code && match.code.expires <= now),
+    role:lost.owner===user ? 'claimant' : 'finder',
+    lost:itemView(lost,user), found:itemView(found,user),
+    events:state.events.filter(event => event.subject===id).map(({id,at,agent,action})=>({id,at,agent,action}))
+  }
+}
+export function createWorkflow({store,ai,secret,now=Date.now,weights}) {
+  const stamp = () => new Date(now()).toISOString()
+  const digest = (matchId,value) => createHmac('sha256',secret).update(matchId+':'+value).digest('hex')
+  const comparisons=new Map()
+  async function compare(lost,found) {
+    const key=lost.id+'_'+found.id
+    const active=comparisons.get(key)
+    if (active) return active
+    const work=(async()=>{
+      const withPhoto = async report => ({...report,image:report.image ? await store.getImage(report.image.hash) : null})
+      const [left,right] = await Promise.all([withPhoto(lost),withPhoto(found)])
+      const semantic=await ai.compare(left,right)
+      return {lostId:lost.id,foundId:found.id,intelligence:scoreMatch(left,right,semantic,weights)}
+    })()
+    comparisons.set(key,work)
+    try {return await work}
+    finally {comparisons.delete(key)}
+  }
+  async function analyze(id,user) {
+    const initial = await store.change(state => {
+      const report = find(state.reports,id)
+      if (!report || report.owner !== user) throw new HttpError(404,'Report not found.')
+      if (report.state !== 'Reported' && !(report.state==='Analyzing' && now()-report.started > 90_000)) return null
+      report.state='Analyzing'
+      report.started=now()
+      return report
+    })
+    if (!initial) return
+    try {
+      const image = initial.image ? await store.getImage(initial.image.hash) : null
+      const vision = await ai.vision(image)
+      const snapshot=await store.read()
+      const filtered=shortlist({...initial,vision},Object.values(snapshot.reports))
+        .filter(({lost,found})=>!find(snapshot.matches,lost.id+'_'+found.id))
+      const results=await Promise.all(filtered.map(({lost,found})=>compare(lost,found)))
+      await store.change(state => {
+        const report = state.reports[id]
+        if (report.started !== initial.started || report.state === 'Recovered') return
+        const at = stamp()
+        report.vision = vision
+        report.state = 'Open'
+        delete report.started
+        event(state,at,[user],id,'Vision Detective',vision ? 'Gemini extracted visual attributes.' : image ? 'Prepared photo for deterministic comparison.' : 'No photo was submitted.')
+        let created=0
+        for (const {lostId,foundId,intelligence} of results) {
+          const id = lostId+'_'+foundId
+          const lost = state.reports[lostId]
+          const found = state.reports[foundId]
+          if (intelligence.score < 54 || find(state.matches,id) || [lost,found].some(item=>item.state==='Recovered')) continue
+          state.matches[id]={id,lostId,foundId,intelligence,status:'Potential Match',questions:getQuestions(found),attempts:0,flagged:false,meeting:null,messages:[]}
+          for (const item of [lost,found]) {
+            if (item.state !== 'Analyzing') item.state='Potential Match'
+            notice(state,at,item.owner,id,'Potential match for '+item.name)
+          }
+          event(state,at,[lost.owner,found.owner],id,'Matching Detective',`${intelligence.method} comparison identified a ${intelligence.score}/100 match.`)
+          created++
+        }
+        if (Object.values(state.matches).some(match => match.lostId===id || match.foundId===id)) report.state='Potential Match'
+        event(state,at,[user],id,'Matching Detective',`Checked ${results.length} shortlisted reports and created ${created} new matches.`)
+      })
+    } catch {
+      await store.change(state => {
+        const report = state.reports[id]
+        if (report.state !== 'Analyzing' || report.started !== initial.started) return
+        report.state='Reported'
+        event(state,stamp(),[user],id,'Orchestrator','Analysis interrupted. The report is ready to retry.')
+      })
+    }
+  }
+  async function submit(input,user) {
+    const {photo,requestId,...fields} = input
+    const id = createHmac('sha256',secret).update(user+':'+requestId).digest('hex').slice(0,32)
+    const assertCapacity=state=>{
+      if (Object.keys(state.reports).length >= 160 || Object.values(state.reports).filter(report=>report.owner===user).length >= 35) throw new HttpError(429,'Report limit reached for this workspace.')
+    }
+    const snapshot=await store.read()
+    if (!find(snapshot.reports,id)) {
+      assertCapacity(snapshot)
+      const image = await prepareImage(photo)
+      if (image) await store.putImage(image)
+      await store.change(state => {
+        if (find(state.reports,id)) return
+        assertCapacity(state)
+        state.reports[id]={...fields,id,owner:user,created:stamp(),state:'Reported',image:image ? {hash:image.hash,pixels:image.pixels} : null,vision:null}
+        event(state,stamp(),[user],id,'Orchestrator','Report received and queued for analysis.')
+      })
+    }
+    await analyze(id,user)
+    return itemView((await store.read()).reports[id],user)
+  }
+  async function act(id,user,input) {
+    const at = stamp()
+    const result = await store.change(state => {
+      const match = authorizedMatch(state,id,user)
+      const [lost,found] = reportsFor(state,match)
+      const users = [lost.owner,found.owner]
+      const other = users.find(id=>id!==user)
+      const log = (agent,action) => event(state,at,users,id,agent,action)
+      const notify = message => notice(state,at,other,id,message)
+      activePair(state,match)
+      switch (input.action) {
+        case 'begin':
+          requireRole(state,match,user,0)
+          requireState(match.status==='Potential Match','This claim has already started.')
+          match.status='Verification Pending'
+          log('Ownership Detective','Opened private ownership questions.')
+          notify('An ownership check has started.')
+          break
+        case 'verify': {
+          requireRole(state,match,user,0)
+          requireState(match.status==='Verification Pending','This claim is awaiting a decision or has closed.')
+          if (!remainingAttempts(state,match)) throw new HttpError(429,'Verification attempt limit reached for this found item.')
+          if (input.answers.length !== match.questions.length) throw new HttpError(400,'Answer every verification question.')
+          if (match.pending && now()-match.pending.started < 30_000) throw new HttpError(409,'Answers are already being checked.')
+          match.attempts++
+          const attemptId = randomUUID()
+          match.pending={id:attemptId,started:now()}
+          return {clues:found.clues, attemptId}
+        }
+        case 'approve':
+        case 'reject':
+        case 'retry':
+          requireRole(state,match,user,1)
+          requireState(['Verified','Manual Review'].includes(match.status),'No claim is awaiting review.')
+          if (input.action==='approve') match.status='Approved'
+          if (input.action==='reject') match.status='Rejected'
+          if (input.action==='retry') {
+            requireState(match.status==='Manual Review' && remainingAttempts(state,match)>0,'No further attempts are available.')
+            match.status='Verification Pending'
+          }
+          log('Recovery Coordinator','Finder decision: '+match.status+'.')
+          notify('Finder updated your claim: '+match.status+'.')
+          break
+        case 'schedule':
+          requireRole(state,match,user,1)
+          requireState(['Approved','Handover Scheduled'].includes(match.status),'Approve the claim before scheduling.')
+          requireState(Date.parse(input.when)>now(),'Choose a meeting time in the future.')
+          match.meeting={location:input.location,when:input.when}
+          match.status='Handover Scheduled'
+          delete match.code
+          log('Recovery Coordinator','Finder scheduled a public handover at '+input.location+'.')
+          notify('Your public handover has been scheduled.')
+          break
+        case 'message':
+          requireState(['Verification Pending','Verified','Manual Review','Approved','Handover Scheduled'].includes(match.status),'Messaging is unavailable at this stage.')
+          requireState(match.messages.length < 30,'This conversation has reached its message limit.')
+          match.messages.push({id:randomUUID(),at,role:user===lost.owner?'claimant':'finder',text:input.text})
+          notify('New message about '+lost.name+'.')
+          break
+        case 'code': {
+          requireRole(state,match,user,0)
+          requireState(match.status==='Handover Scheduled','Schedule the handover first.')
+          if (match.code && now()-match.code.issued < 15_000) throw new HttpError(429,'Wait 15 seconds before issuing a new recovery code.')
+          const code=randomBytes(5).toString('hex').toUpperCase()
+          match.code={hash:digest(id,code),expires:now()+codeLifetime,issued:now(),failures:0}
+          log('Recovery Coordinator','Issued a single-use recovery code to the claimant.')
+          return {code,expires:new Date(match.code.expires).toISOString()}
+        }
+        case 'confirm': {
+          requireRole(state,match,user,1)
+          requireState(match.status==='Handover Scheduled','This handover cannot be confirmed.')
+          requireState(match.code && match.code.expires>now() && match.code.failures<5,'Ask the claimant for a new recovery code.')
+          if (!timingSafeEqual(Buffer.from(match.code.hash),Buffer.from(digest(id,input.code.toUpperCase())))) {
+            match.code.failures++
+            if (match.code.failures===5) log('Recovery Coordinator','Locked a recovery code after repeated incorrect entries.')
+            return {wrongCode:true}
+          }
+          match.status='Recovered'
+          lost.state=found.state='Recovered'
+          delete match.code
+          log('Recovery Coordinator','Finder confirmed handover with a valid single-use code.')
+          notify(lost.name+' was marked recovered.')
+          for (const competing of Object.values(state.matches)) {
+            if (competing.id===id || (competing.lostId!==lost.id && competing.foundId!==found.id) || competing.status==='Rejected') continue
+            competing.status='Closed'
+            delete competing.code
+            delete competing.pending
+            const affected = parties(state,competing)
+            event(state,at,affected,competing.id,'Recovery Coordinator','Closed because a report was recovered through a different match.')
+            for (const person of affected) notice(state,at,person,competing.id,'A competing match closed after item recovery.')
+          }
+          break
+        }
+      }
+      return null
+    })
+    if (result?.wrongCode) throw new HttpError(400,'The recovery code was incorrect.')
+    if (result?.clues) {
+      let review
+      try {review=await reviewAnswers(ai,{clues:result.clues},input.answers)}
+      catch {review={status:'Manual Review',checks:input.answers.map(()=>'uncertain')}}
+      await store.change(state=>{
+        const match = authorizedMatch(state,id,user)
+        if (match.pending?.id!==result.attemptId) return
+        const [lost,found] = reportsFor(state,match)
+        delete match.pending
+        match.status=review.status
+        match.review={answers:input.answers,checks:review.checks}
+        match.flagged ||= review.checks.includes('uncertain') && match.attempts>=2
+        event(state,stamp(),[lost.owner,found.owner],id,'Ownership Detective',review.status==='Verified' ? 'All responses matched. Finder approval is required.' : match.flagged ? 'Repeated uncertain submissions flagged for finder review.' : 'Responses require finder review.')
+        notice(state,stamp(),found.owner,id,'A claim is ready for your review.')
+      })
+    }
+    return result?.code ? result : {ok:true}
+  }
+  return {submit,analyze,act}
+}
+
+export const meetingOptions = locations.map(location=>location.name)
