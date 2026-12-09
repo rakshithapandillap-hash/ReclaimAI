@@ -6,31 +6,30 @@ ReclaimAI turns reports into explainable leads and guides a claimant and finder 
 
 | Requirement | Local implementation and evidence | Remaining limitation |
 | --- | --- | --- |
-| Image matching | `server/agents.mjs` decodes, resizes and compares two photos. The browser demo compares distinct fictional images. | Live Gemini analysis needs the configured key. |
-| Description matching | `server/agents.mjs` scores lexical or Gemini semantic evidence. The browser demo uses different descriptions. The backend suite rejects an unrelated item. | Semantic output is verified with a mocked SDK until an authenticated smoke run succeeds. |
+| Image matching | `server/agents.mjs` decodes and resizes photos. Both configured Gemini models returned valid structured labels from live image requests. The browser demo compares distinct fictional images. | Per-image cache is process-local. |
+| Description matching | `server/agents.mjs` scores lexical or Gemini semantic evidence. The real seeded API workflow gave visual 100, description 90, location 88, and timestamp 99. The backend suite rejects an unrelated item. | Scores are evidence for review and can vary by model and response. |
 | Timestamp matching | `server/agents.mjs` scores elapsed time and penalizes an apparent find before the loss. Backend tests compare compatible and incompatible times. | Report times are self-reported. |
 | Location matching | `server/agents.mjs` scores exact campus locations and configured zones. Tests compare nearby and different zones. | The application uses location labels, without geographic distance. |
 | Automatic matches | `server/workflow.mjs` processes each new or revised report, shortlists candidates and deduplicates results. Tests cover report order, duplicate requests and edits. | Candidate analysis runs within the request and is bounded to a small workspace. |
-| Ownership questions | `server/agents.mjs` generates or selects fallback questions without exposing expected answers to claimants. Registered claims use local paraphrase checks. Backend tests cover AI fallback and private clues, and the browser journey submits incorrect and correct answers. | Live question generation and fictional-data paraphrase evaluation await the configured key. |
+| Ownership questions | `server/agents.mjs` generates or selects template questions without exposing expected answers to claimants. The live route generated two Gemini questions and the live smoke matched a fictional paraphrase. Registered claims use local paraphrase checks. | Real users' expected answers stay in the backend. |
 | Notifications | `server/workflow.mjs` creates scoped, durable in-app notifications. Tests cover creation, duplication, read markers and demo isolation. | Updates rely on polling and no messages are sent outside the app. |
 | Item recovery | `server/workflow.mjs` enforces finder approval, public scheduling and atomic, expiring single-use codes. API and browser tests exercise the recovery and expiry or reuse checks. | Physical exchange still requires the two participants. |
 | Agentic workflow | `server/workflow.mjs`, `server/agents.mjs`, and `server/store.mjs` connect evidence analysis, matching, verification and recovery. The timeline records actual operations. | Distributed queues and durable AI quota counters are absent. |
 
-## Seven-criterion evaluation
+## Hackathon evaluation
 
 | Criterion | Evidence | Follow-up |
 | --- | --- | --- |
 | Code quality | Typed React UI, independently testable API, account and workflow modules, and one storage interface. The TypeScript and Vite build passed. | Split the larger UI modules if the product grows. |
-| Security | Tested hashed account registration, signed revocable sessions, owner-only edits, private evidence access, upload validation, and single-use handover. See `server/accounts.mjs`, `server/app.mjs`, and `server/workflow.mjs`. | Production needs managed secrets, retention policies and additional security testing. |
-| Efficiency | Photo normalization, hash-based vision reuse, dedicated model caps, bounded candidate fan-out and a small production bundle. See `server/agents.mjs`. | Replace whole-workspace snapshots and process-local limits for larger installations. |
-| Testing | Vitest/Supertest and Chrome Playwright exercise authentication, matching, reporting, and recovery. See `server/app.test.mjs` and `e2e/workflow.spec.mjs`. | Run authenticated Gemini and Google infrastructure checks in the target project. |
+| Security | Tested salted password hashing and registration behavior, signed revocable sessions, owner-only edits, private evidence access, upload validation, and single-use handover. The session secret was rotated, the Git credential and private-file scan found no matches, and the fresh dependency audit found zero vulnerabilities. | Use managed secrets and storage retention policies for public deployment. |
+| Efficiency | Photo normalization, hash-based vision reuse, question caching, model caps, bounded candidate fan-out, and about 81 KB of gzipped JavaScript. A live primary-model HTTP 503 recovered through the 3.1 fallback. See `server/agents.mjs`. | Quota and cache counters remain process-local. |
+| Testing | 17 backend tests, three Chrome scenarios, TypeScript checks, production build, and live Gemini smoke and matching checks. See `server/app.test.mjs` and `e2e/workflow.spec.mjs`. | Run live Google infrastructure checks in the target project. |
 | Accessibility | Semantic controls, visible focus, image text, status and error announcements, and responsive layouts in `src/main.tsx` and `src/style.css`. The browser scenarios include mobile and keyboard navigation. | A screen-reader review and broader automated WCAG scan remain. |
-| Problem statement alignment | The black bottle scenario connects two separately worded reports, four evidence signals, claims, notifications, a public handover and recovery history. | Local deterministic evidence and mocked model tests establish the fallback flow. |
-| Google services | The application has configured model identifiers, an official SDK integration, Firebase and Firestore adapters, and Cloud Run build files. The smoke test resolves account models before making live calls. | The key field is awaiting manual configuration. No public URL or organizer project has been verified. |
+| Problem statement alignment | The black bottle scenario connects two separately worded reports, four evidence signals, claims, notifications, a public handover and recovery history. Real Gemini and explicit deterministic fallback were exercised separately. | Physical exchange still requires both participants. |
 
 ## Deployment and submission
 
-The local project is ready for review. Public GitHub publication, Google AI Studio import on the user account, resource creation, and competition submission are pending approval or project access. See [Cloud Run setup](README.md#deploy-to-cloud-run) for the Starter Tier and organizer-project paths.
+The live Gemini IDs are `models/gemini-3.5-flash-lite` and `models/gemini-3.1-flash-lite`. A local Cloud Run simulation passed on an injected port with secure cookies. File mode now fails fast on Cloud Run, where durable data needs Firestore. The Docker context is allowlisted. A Docker image build, live Firestore/Firebase integration, public GitHub publication, and deployment remain pending. See [Cloud Run setup](README.md#deploy-to-cloud-run) for the Starter Tier and organizer-project paths.
 
 ## LinkedIn draft for approval
 

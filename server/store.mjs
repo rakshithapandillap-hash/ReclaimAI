@@ -6,8 +6,11 @@ import {HttpError} from './agents.mjs'
 const empty = () => ({reports:{},matches:{},notifications:[],events:[]})
 
 export function createStore(env = process.env) {
+  if (env.K_SERVICE && env.STORAGE === 'file') {
+    throw new Error('Cloud Run does not support STORAGE=file for durable data. Use Firestore, or memory for a disposable demo.')
+  }
   const cloud = env.STORAGE === 'firestore'
-  const local = env.STORAGE === 'file' && !env.K_SERVICE
+  const local = env.STORAGE === 'file'
   const directory=local ? resolve(env.DATA_DIR || '.reclaimai-data') : null
   const db = cloud ? new Firestore({projectId:env.GOOGLE_CLOUD_PROJECT}) : null
   const document = db?.doc('reclaimai/workflow-v1')

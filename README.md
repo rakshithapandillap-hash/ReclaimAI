@@ -20,6 +20,23 @@ npm start
 
 Open the URL printed by the server, usually [http://localhost:8080](http://localhost:8080). The local competition setup uses port 8781. The server serves both UI and API on one origin. Its health endpoint is `/api/health`.
 
+For desktop Chrome testing on Windows, run the following from Windows PowerShell, then leave the first terminal open.
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\asha poornima\Documents\Codex\2026-12-09\can\outputs\ReclaimAI'
+Get-NetTCPConnection -LocalPort 8781 -State Listen -ErrorAction SilentlyContinue |
+  ForEach-Object { Get-Process -Id $_.OwningProcess | Select-Object Id, ProcessName }
+$env:PORT = '8781'
+npm.cmd start
+```
+
+If a listener is present, identify its owning terminal or service before attempting a restart. For a confirmed ReclaimAI instance, use Ctrl+C in its original terminal, then start it again. Preserve unrelated listeners. After startup, verify HTTP locally and open Chrome.
+
+```powershell
+curl.exe -fsS http://localhost:8781/api/health
+& "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" "http://localhost:8781/"
+```
+
 Copy `.env.example` to `.env` only if `.env` is missing. Put your existing key on the `GEMINI_API_KEY=` line in that file and restart the server. Keep the file out of commits and screenshots. An empty key enables deterministic matching. The local competition setup already has a generated session secret. For a new checkout, generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and save it as `SESSION_SECRET`.
 
 Local file mode supports full-name registration, password confirmation, salted scrypt hashes, revocable sessions, a private profile, and persistence across ordinary restarts. Use a single local server process with `STORAGE=file`. The file store is unavailable on Cloud Run.
@@ -67,6 +84,7 @@ flowchart LR
 | `GEMINI_MODEL` | Primary model, default `gemini-3.5-flash-lite`. |
 | `GEMINI_FALLBACK_MODEL` | Backup model, default `gemini-3.1-flash-lite`. Each has an independent local quota and cooldown. |
 | `GEMINI_REQUESTS_PER_MINUTE` / `GEMINI_REQUESTS_PER_DAY` | Process-local limits per model. Defaults 14 / 450. Shared API keys, other clients, and restarts may affect actual quota. |
+| `GEMINI_TIMEOUT_MS` | SDK timeout per request. Defaults to 12000 ms, with accepted overrides from 1000 to 20000 ms. |
 | `STORAGE` | Use `file` for local persistence, `firestore` for Cloud Run persistence, or `memory` for resets on restart. |
 | `DATA_DIR` | Optional local file store path. The default `.reclaimai-data` is excluded from Git and Docker. |
 | `GOOGLE_CLOUD_PROJECT` | Firestore project ID. Uses Application Default Credentials or the Cloud Run runtime service account. |
@@ -99,9 +117,9 @@ Set `PLAYWRIGHT_CHANNEL=chrome` to use an installed Google Chrome. Backend tests
 
 ### Verification results
 
-- All 16 backend tests passed. Coverage includes authorization, local persistence, clue privacy, AI fallback, and concurrent recovery confirmation. All three Chrome scenarios passed, covering the full recovery, account registration and keyboard navigation, and mobile reporting with an image upload.
+- All 17 backend tests passed. Coverage includes authorization, local persistence, clue privacy, AI fallback, concurrent recovery confirmation, and rejection of Cloud Run file storage. The three Chrome scenarios cover full recovery, account registration and keyboard navigation, and mobile reporting with an image upload.
 - The TypeScript check and production build passed. The development server served the UI and denied requests for the environment file, backend code and a test file in the private store.
-- An earlier dependency audit reported zero known vulnerabilities on the unchanged lockfile. The fresh audit request could not reach the registry. Gemini, Firestore and Firebase live checks require configuration. The Docker image and Cloud Run deployment were not run here.
+- A fresh dependency audit reported zero known vulnerabilities. Both configured Gemini IDs returned structured JSON from live image requests. A live seeded workflow produced a Gemini-assisted match with all four signals, generated two questions, and created a notification. Verification with real Firestore and Firebase resources and building the Docker image remain release checks. A local subprocess simulated Cloud Run's injected port, health endpoint, demo storage and secure cookie flags.
 
 ## Deploy to Cloud Run
 
@@ -119,7 +137,7 @@ gcloud run deploy reclaimai --source . --region "$REGION" --allow-unauthenticate
 gcloud run services describe reclaimai --region "$REGION" --format='value(status.url)'
 ```
 
-The returned service URL is the demo’s public HTTPS address. Open it and check `/api/health`. Cloud Run may replace the instance and clear memory-mode reports.
+The returned service URL is the demo’s public HTTPS address. Open it and check `/api/health`. Cloud Run may replace the instance and clear memory-mode reports. The service rejects `STORAGE=file` when Cloud Run is detected.
 
 For a persistent installation, create a default Firestore Native database, enable Firebase Email/Password sign-in, provision a dedicated runtime service account with `roles/datastore.user`, and store the Gemini key, session secret and Firebase key in Secret Manager. Grant the runtime service account `roles/secretmanager.secretAccessor` on those three secrets. Then deploy with:
 
@@ -159,4 +177,4 @@ Publish only after authorization. Keep the local repository on `main` and create
 | Alignment | Reports, four-signal scoring, automatic notifications, ownership review, and verified recovery. |
 | Google services | Gemini Developer API integration, optional Firestore and Firebase, and Cloud Run deployment files. |
 
-See [Submission notes](SUBMISSION.md) for requirement traceability, verified evidence, remaining work, and the unpublished LinkedIn draft.
+See [Submission notes](SUBMISSION.md) for requirement traceability, the six-criterion audit, remaining work, and the unpublished LinkedIn draft.

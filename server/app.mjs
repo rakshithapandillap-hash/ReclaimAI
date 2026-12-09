@@ -173,8 +173,8 @@ export function createApp({env=process.env,ai=createGemini(env),store=createStor
     const item={name:'Black water bottle',category:'Bottles',color:'Black',features:'Silver lid',scope:space}
     await workflow.submit({...item,location:'Central Library',description:'Black insulated bottle with a silver screw-on lid. Left by the library reading area.',requestId:demoIds.lost,kind:'lost',occurred:safeDate(3,now()),clues:[],photo:await demoPhoto(false)},scopeDemo(space,demoUsers[0].id))
     await workflow.submit({...item,demoFixture:true,location:'Library Entrance',description:'Dark reusable flask with a brushed silver cap. Picked it up by the library doors.',requestId:demoIds.found,kind:'found',occurred:safeDate(3-20/60,now()),photo:await demoPhoto(true),clues:[
-      {question:'What is engraved underneath the bottle?',answer:'Pine Trail 07'},
-      {question:'What pattern is on the tape inside the lid?',answer:'Yellow chevrons'}
+      {type:'Engraving or label',question:'What is engraved underneath the bottle?',answer:'Pine Trail 07'},
+      {type:'Mark or pattern',question:'What pattern is on the tape inside the lid?',answer:'Yellow chevrons'}
     ]},scopeDemo(space,demoUsers[1].id))
     res.json({ok:true})
   })

@@ -52,7 +52,9 @@ export function createGemini(env = process.env, client) {
   const fallback = env.GEMINI_FALLBACK_MODEL || (client ? null : 'gemini-3.1-flash-lite')
   const models=[...new Set([primary,fallback].filter(Boolean))]
   let activeModel=primary
-  const ai = client || (env.GEMINI_API_KEY && new GoogleGenAI({apiKey:env.GEMINI_API_KEY, httpOptions:{timeout:7500}}))
+  const timeout=Number(env.GEMINI_TIMEOUT_MS || 12000)
+  const timeoutMs=Number.isSafeInteger(timeout)&&timeout>=1000&&timeout<=20000 ? timeout : 12000
+  const ai = client || (env.GEMINI_API_KEY && new GoogleGenAI({apiKey:env.GEMINI_API_KEY, httpOptions:{timeout:timeoutMs}}))
   let state = ai ? 'Ready' : 'Fallback'
   const cache = new Map()
   const questionCache=new Map()
@@ -138,7 +140,10 @@ export function createGemini(env = process.env, client) {
     },
     async questions(found) {
       const baseline=getQuestions(found)
-      const descriptors=found.clues.map(clue=>Object.hasOwn(prompts,clue.question)?clue.question:'Other private detail')
+      const descriptors=found.clues.map(clue=>{
+        const type=clue.type||clue.question
+        return Object.hasOwn(prompts,type) ? type : 'Other private detail'
+      })
       const key=JSON.stringify([found.category,descriptors])
       if(!questionCache.has(key)){
         if(questionCache.size>=100) questionCache.delete(questionCache.keys().next().value)

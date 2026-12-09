@@ -14,6 +14,9 @@ const later = '2025-01-01T11:00:00.000Z'
 const secret = 'test-only-secret-which-is-never-used-in-production'
 const traits = {name:'Green insulated bottle',category:'Accessories',color:'Green',description:'Forest green insulated bottle with a black twist lid.',features:'black twist lid',location:'Central Library'}
 const foundPhoto=await demoPhoto(true)
+it('rejects local file persistence in Cloud Run instead of silently using memory',()=>{
+  expect(()=>createApp({env:{K_SERVICE:'reclaimai',DEMO_MODE:'true',STORAGE:'file'}})).toThrow(/Use Firestore/)
+})
 const report = (kind,overrides={}) => ({...traits,requestId:randomUUID(),kind,occurred:kind==='lost'?date:later,photo:kind==='found'?foundPhoto:undefined,clues:kind==='lost'?[]:[
   {question:'Engraving or label',answer:'Pine Trail 07'},{question:'Mark or pattern',answer:'Yellow chevrons'}
 ],...overrides})

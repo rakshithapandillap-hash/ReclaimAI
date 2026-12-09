@@ -2,7 +2,9 @@ FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-COPY . .
+COPY index.html tsconfig.json ./
+COPY src ./src
+COPY server ./server
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim AS runtime
