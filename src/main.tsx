@@ -12,16 +12,26 @@ type Match = {id:string;status:string;intelligence:{score:number;factors:Record<
 type Note = {id:string;at:string;message:string;read:boolean;matchId:string}
 type Data = {items:Item[];matches:Match[];notifications:Note[];activity:Event[]}
 type Page = 'dashboard'|'lost'|'found'|'browse'|'matches'|'notifications'|'reports'|'activity'|'profile'
-type Run = <T,>(action:()=>Promise<T>,message?:string)=>Promise<T|undefined>
+type Run = <T,>(action:()=>Promise<T>,message?:string,onError?:(failure:unknown)=>void)=>Promise<T|undefined>
 const empty:Data={items:[],matches:[],notifications:[],activity:[]}
 const initialPage=():Page=>['dashboard','lost','found','browse','matches','notifications','reports','activity','profile'].includes(location.hash.slice(1)) ? location.hash.slice(1) as Page : 'dashboard'
 const when=(value:string)=>new Date(value).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})
 const post=<T,>(path:string,body:object={})=>api<T>(path,{method:'POST',body:JSON.stringify(body)})
+class ApiError extends Error {
+  constructor(message:string,readonly status:number){super(message)}
+}
+const failureMessage=(failure:unknown)=>failure instanceof Error ? failure.message : 'Request failed. Please try again.'
 async function api<T>(path:string,options?:RequestInit):Promise<T>{
-  const response=await fetch('/api'+path,{...options,headers:options?.body ? {'Content-Type':'application/json'} : undefined})
-  const payload=await response.json()
-  if (!response.ok) throw new Error(payload.error||'Request failed.')
-  return payload
+  let response:Response
+  try {
+    response=await fetch('/api'+path,{...options,headers:options?.body ? {'Content-Type':'application/json'} : undefined})
+  } catch {throw new ApiError('Could not reach ReclaimAI. Check your connection and try again.',0)}
+  const payload=await response.json().catch(()=>null)
+  if (!response.ok || !payload) {
+    const message=typeof payload?.error==='string' ? payload.error : 'ReclaimAI could not complete this request. Please try again.'
+    throw new ApiError(message,response.status)
+  }
+  return payload as T
 }
 const nav=[
   {key:'dashboard',label:'Overview',Icon:LayoutDashboard},
@@ -42,33 +52,44 @@ function Photo({item}:{item:Item}) {return item.image ? <img className="item-pho
 function ActivityList({events}:{events:Event[]}) {
   return events.length ? <ol className="timeline">{events.map(event=><li key={event.id}><span className="timeline-icon"><Activity size={15}/></span><div><strong>{event.agent}</strong><p>{event.action}</p></div><time dateTime={event.at}>{when(event.at)}</time></li>)}</ol> : <Empty>Agent activity will appear here as your reports are processed.</Empty>
 }
-function AccountForm({registration,register,busy,run}: {registration:boolean;register:boolean;busy:boolean;run:Run}) {
+function AccountForm({registration,register,busy,run,email,onExisting}: {
+  registration:boolean;register:boolean;busy:boolean;run:Run;email:string;onExisting:(email:string)=>void
+}) {
   const [visible,setVisible]=useState(false)
   const [validation,setValidation]=useState('')
-  return <form className="fields" onSubmit={event=>{
+  const [problem,setProblem]=useState<{message:string;existingEmail?:string}>()
+  return <form className="fields" aria-busy={busy} onSubmit={event=>{
     event.preventDefault()
     const values=Object.fromEntries(new FormData(event.currentTarget))
     setValidation('')
+    setProblem(undefined)
     if(register && values.password!==values.confirmation){
       setValidation('Passwords must match.')
       event.currentTarget.querySelector<HTMLInputElement>('[name=confirmation]')?.focus()
       return
     }
-    void run(()=>post(register?'/register':'/session',values),register?'Account created.':'Signed in.')
+    void run(()=>post(register?'/register':'/session',values),register?'Account created.':'Signed in.',failure=>{
+      if(register&&failure instanceof ApiError&&failure.status===409){
+        setProblem({message:'An account already uses this email. Sign in to continue.',existingEmail:String(values.email).trim()})
+      } else setProblem({message:failureMessage(failure)})
+    })
   }}>
     {register&&<label className="wide">Full name<input name="name" required minLength={2} maxLength={80} autoComplete="name"/></label>}
-    <label className="wide">Email<input name="email" type="email" maxLength={220} required autoComplete="username"/></label>
+    <label className="wide">Email<input id="account-email" name="email" type="email" maxLength={220} required autoComplete="username" defaultValue={email} onChange={()=>setProblem(undefined)}/></label>
     <label>Password<input name="password" type={visible?'text':'password'} required autoComplete={register?'new-password':'current-password'} minLength={register?12:1} maxLength={128} aria-describedby={register?'password-help':undefined}/></label>
     {register&&<label>Confirm password<input name="confirmation" type={visible?'text':'password'} required autoComplete="new-password" minLength={12} maxLength={128} aria-invalid={Boolean(validation)} aria-describedby={validation?'account-validation':undefined} onChange={()=>setValidation('')}/></label>}
     {validation&&<p className="error wide" id="account-validation" role="alert">{validation}</p>}
     {register&&<p className="muted wide" id="password-help">Use at least 12 characters with a letter and a number.</p>}
     <button type="button" className="button light wide" aria-pressed={visible} onClick={()=>setVisible(!visible)}>{visible?'Hide passwords':'Show passwords'}</button>
+    {problem&&<p className="error wide" role="alert">{problem.message}</p>}
+    {problem?.existingEmail&&<button type="button" className="button light wide" onClick={()=>onExisting(problem.existingEmail!)}>Open sign-in form</button>}
     <button className="button primary wide" disabled={busy||register&&!registration}>{busy?'Please wait…':register?'Create account':'Sign in'}</button>
   </form>
 }
 
 function Landing({config,login,busy,run}: {config:Config;login:(id:string,seed?:boolean,destination?:Page)=>void;busy:boolean;run:Run}) {
   const [register,setRegister]=useState(false)
+  const [loginEmail,setLoginEmail]=useState('')
   const [destination,setDestination]=useState<Page>('dashboard')
   const reporting=(page:Page)=>{
     setDestination(page)
@@ -93,7 +114,11 @@ function Landing({config,login,busy,run}: {config:Config;login:(id:string,seed?:
     <section className="panel workflow-strip" aria-label="How recovery works"><h2>How recovery works</h2><ol><li>Report the item</li><li>Review matches</li><li>Verify ownership</li><li>Arrange recovery</li></ol></section>
     <section className="entry panel" id="get-started"><h2>{register?'Create an account':'Open your workspace'}</h2>
       {config.demo && <><p className="muted">Explore with fictional accounts. Use sample information in this demo.</p><div className="actions">{config.demoUsers.map(profile=><button key={profile.id} className="button light" disabled={busy} onClick={()=>login(profile.id)}>{profile.name} · {profile.role} <ArrowRight size={16}/></button>)}</div></>}
-      {config.auth&&<AccountForm key={String(register)} registration={config.registration} register={register} busy={busy} run={(action,message)=>run(async()=>{const result=await action();history.replaceState(null,'','#'+destination);window.dispatchEvent(new HashChangeEvent('hashchange'));return result},message)}/>}
+      {config.auth&&<AccountForm key={String(register)} registration={config.registration} register={register} busy={busy} email={register?'':loginEmail} onExisting={email=>{
+        setLoginEmail(email)
+        setRegister(false)
+        requestAnimationFrame(()=>document.getElementById('account-email')?.focus())
+      }} run={(action,message,onError)=>run(async()=>{const result=await action();history.replaceState(null,'','#'+destination);window.dispatchEvent(new HashChangeEvent('hashchange'));return result},message,onError)}/>}
       {config.registration&&<button className="text-button" onClick={()=>setRegister(!register)}>{register?'I already have an account':'Create an account'}</button>}
       {!config.auth&&!config.demo&&<p>Sign-in is unavailable until account storage is configured.</p>}
     </section></main><footer className="landing-footer"><Brand/><p>Public listings contain item details. Ownership evidence and recovery messages stay within the claim workflow.</p></footer>
@@ -278,11 +303,11 @@ function App(){
     requestAnimationFrame(()=>title.current?.focus())
   }
   const open=(id:string)=>{go('matches');setSelected(id)}
-  const run:Run=async(action,message)=>{
+  const run:Run=async(action,message,onError)=>{
     if(pending.current)return undefined
     pending.current=true;generation.current++;setNotice('');setError('');setBusy(true)
     try {const result=await action();await refresh();if(message)setNotice(message);return result}
-    catch(failure){setError(failure instanceof Error ? failure.message : 'Request failed.');return undefined}
+    catch(failure){if(onError)onError(failure);else setError(failureMessage(failure));return undefined}
     finally{pending.current=false;setBusy(false)}
   }
   async function login(id:string,seed=false,destination:Page='dashboard'){
